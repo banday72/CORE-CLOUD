@@ -1,3 +1,18 @@
-from django.shortcuts import render
+from django.contrib.auth.decorators import login_required
+from django.shortcuts import redirect, render
 
-# Create your views here.
+from employees.permissions import permissions_for_user
+
+
+@login_required
+def monitoring_dashboard(request):
+    perms = permissions_for_user(request.user)
+    if not (perms & {
+        'view_monitoring',
+        'view_monitoring_team',
+        'view_monitoring_operations',
+    }):
+        return redirect('dashboard')
+    return render(request, 'monitoring/dashboard.html', {
+        'can_respond_monitoring': 'respond_monitoring' in perms,
+    })

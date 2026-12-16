@@ -1,0 +1,216 @@
+{% extends 'base.html' %}
+{% block title %}Employee Monitoring{% endblock %}
+{% block page_title %}Employee Monitoring{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-3">
+    <div class="col-md-4">
+        <div class="card stat-card border-left-primary">
+            <div class="card-body py-3">
+                <div class="small text-muted text-uppercase fw-semibold">Monitored Employees</div>
+                <div class="fs-3 fw-bold" id="monCount">-</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card stat-card border-left-danger">
+            <div class="card-body py-3">
+                <div class="small text-muted text-uppercase fw-semibold">Open Alerts</div>
+                <div class="fs-3 fw-bold" id="monAlerts">-</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card stat-card border-left-info">
+            <div class="card-body py-3">
+                <div class="small text-muted text-uppercase fw-semibold">Last Update</div>
+                <div class="fs-6 fw-bold mt-2" id="monUpdated">-</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center gap-2">
+        <div>
+            <strong>Live Activity</strong>
+            <div class="small text-muted">Auto-refreshes every 10 seconds</div>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <select id="alertFilter" class="form-select form-select-sm" style="max-width:140px;">
+                <option value="open" selected>Open</option>
+                <option value="acknowledged">Acknowledged</option>
+            </select>
+            <button type="button" class="btn btn-sm btn-outline-primary" id="refreshMonitoring">
+                <i class="fas fa-rotate"></i> Refresh
+            </button>
+        </div>
+    </div>
+    <div class="card-body">
+        <div id="monError" class="alert alert-danger d-none py-2"></div>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <thead>
+                    <tr>
+                        <th>Employee</th>
+                        <th>Status</th>
+                        <th>Last Seen</th>
+                        <th>Camera</th>
+                        <th>Open Alerts</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody id="monitoringRows">
+                    <tr><td colspan="6" class="text-muted">Loading...</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="small text-muted mt-2">
+            Alert details are consent-gated and scoped by role. Networks see only operational issues.
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const rowsEl = document.getElementById('monitoringRows');
+const countEl = document.getElementById('monCount');
+const alertsEl = document.getElementById('monAlerts');
+const updatedEl = document.getElementById('monUpdated');
+const errorEl = document.getElementById('monError');
+const alertFilterEl = document.getElementById('alertFilter');
+const canRespond = {{ can_respond_monitoring|yesno:"true,false" }};
+
+function esc(value) {
+    return String(value ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+}
+
+function fmtTime(value) {
+    if (!value) return '-';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+}
+
+function badge(status) {
+    const map = {
+        working_present: 'success',
+        computer_idle: 'warning',
+        away_from_desk: 'warning',
+        no_person_detected: 'danger',
+        possibly_using_mobile_phone: 'danger',
+        possibly_sleeping: 'danger',
+        camera_unavailable: 'secondary'
+    };
+    return map[status] || 'info';
+}
+
+function humanStatus(status) {
+    const map = {
+        working_present: 'Working / Present',
+        temporarily_looking_away: 'Looking Away',
+        possibly_using_mobile_phone: 'Possible Phone Use',
+        possibly_sleeping: 'Possible Sleeping',
+        away_from_desk: 'Away From Desk',
+        no_person_detected: 'No Person Detected',
+        computer_idle: 'Computer Idle',
+        camera_unavailable: 'Camera Unavailable'
+    };
+    return map[status] || (status ? status.replaceAll('_', ' ') : 'Unknown');
+}
+
+async function ackAlert(id, button) {
+    button.disabled = true;
+    try {
+        const response = await fetch(`/api/alerts/${encodeURIComponent(id)}/ack`, {
+            method: 'POST',
+            headers: {'X-Requested-With': 'XMLHttpRequest'}
+        });
+        if (!response.ok) throw new Error('Ack failed');
+        await loadMonitoring();
+    } catch (error) {
+        button.disabled = false;
+        showError('Could not acknowledge alert.');
+    }
+}
+
+function showError(message) {
+    errorEl.textContent = message;
+    errorEl.classList.remove('d-none');
+}
+
+function clearError() {
+    errorEl.classList.add('d-none');
+    errorEl.textContent = '';
+}
+
+async function loadMonitoring() {
+    clearError();
+    const status = alertFilterEl.value;
+    const [dashboardRes, alertsRes] = await Promise.all([
+        fetch('/api/dashboard', {headers: {'X-Requested-With': 'XMLHttpRequest'}}),
+        fetch(`/api/alerts?status=${encodeURIComponent(status)}`, {headers: {'X-Requested-With': 'XMLHttpRequest'}})
+    ]);
+    if (dashboardRes.status === 401 || alertsRes.status === 401) {
+        window.location.href = '{% url "login" %}';
+        return;
+    }
+    if (!dashboardRes.ok || !alertsRes.ok) throw new Error('Monitoring request failed');
+    const dashboard = await dashboardRes.json();
+    const alerts = await alertsRes.json();
+    const alertByEmployee = new Map();
+    for (const alert of alerts) {
+        if (!alertByEmployee.has(alert.employee_id)) alertByEmployee.set(alert.employee_id, alert);
+    }
+    const items = dashboard.employees || [];
+    countEl.textContent = items.length;
+    alertsEl.textContent = alerts.length;
+    updatedEl.textContent = fmtTime(dashboard.server_time);
+    rowsEl.innerHTML = '';
+    if (!items.length) {
+        rowsEl.innerHTML = '<tr><td colspan="6" class="text-muted">No employees in scope.</td></tr>';
+        return;
+    }
+    for (const item of items) {
+        const employee = item.employee || {};
+        const event = item.lastEvent || {};
+        const alert = alertByEmployee.get(employee.id);
+        const action = alert && canRespond && status === 'open' && !alert.acknowledged_at
+            ? `<button class="btn btn-sm btn-outline-danger" data-ack="${esc(alert.id)}">Ack</button>`
+            : '-';
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>
+                <div class="fw-semibold">${esc(employee.name || employee.id || '-')}</div>
+                <div class="small text-muted">${esc(employee.id || '')}</div>
+            </td>
+            <td><span class="badge bg-${badge(event.status)}">${esc(humanStatus(event.status))}</span></td>
+            <td>${esc(fmtTime(event.observed_at || item.agent?.last_seen_at))}</td>
+            <td>${item.agent?.camera_available ? 'Yes' : 'No'}</td>
+            <td>${alert ? `<span class="text-danger fw-semibold">${esc(alert.type.replaceAll('_', ' '))}</span>` : '<span class="text-muted">None</span>'}</td>
+            <td>${action}</td>`;
+        rowsEl.appendChild(tr);
+    }
+    rowsEl.querySelectorAll('[data-ack]').forEach((button) => {
+        button.addEventListener('click', () => ackAlert(button.dataset.ack, button));
+    });
+}
+
+document.getElementById('refreshMonitoring').addEventListener('click', () => {
+    loadMonitoring().catch(() => showError('Could not load monitoring data.'));
+});
+alertFilterEl.addEventListener('change', () => {
+    loadMonitoring().catch(() => showError('Could not load monitoring data.'));
+});
+
+loadMonitoring().catch(() => showError('Could not load monitoring data.'));
+setInterval(() => {
+    loadMonitoring().catch(() => {});
+}, 10000);
+</script>
+{% endblock %}

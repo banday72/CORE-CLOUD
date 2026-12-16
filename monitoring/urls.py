@@ -1,8 +1,14 @@
 from django.urls import path
 
 from . import api
+from . import views
 
 urlpatterns = [
+    path(
+        'monitoring/',
+        views.monitoring_dashboard,
+        name='monitoring_dashboard',
+    ),
     path('api/health', api.api_health, name='monitoring_health'),
     path('api/agent/login', api.agent_login, name='monitoring_agent_login'),
     path('api/agents/register', api.agents_register, name='monitoring_agents_register'),

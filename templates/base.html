@@ -148,6 +148,11 @@
             <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'dashboard' %}">
                 <i class="fas fa-tachometer-alt nav-icon" style="color:#5dade2;"></i> Dashboard
             </a>
+            {% if can.view_monitoring or can.view_monitoring_team or can.view_monitoring_operations %}
+            <a class="nav-link {% if request.resolver_match.url_name == 'monitoring_dashboard' %}active{% endif %}" href="{% url 'monitoring_dashboard' %}">
+                <i class="fas fa-desktop nav-icon" style="color:#1abc9c;"></i> Monitoring
+            </a>
+            {% endif %}
             <a class="nav-link {% if request.resolver_match.url_name == 'ai_chatbot' %}active{% endif %}" href="{% url 'ai_chatbot' %}">
                 <i class="fas fa-robot nav-icon" style="color:#9b59b6;"></i> AI Assistant <span class="nav-badge" style="background:#9b59b6;color:#fff;">AI</span>
             </a>
