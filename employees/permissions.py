@@ -48,6 +48,25 @@ ALL_PERMISSIONS = {
     'view_soc',
     'respond_soc',
     'manage_soc',
+    'view_monitoring',
+    'view_monitoring_team',
+    'view_monitoring_operations',
+    'respond_monitoring',
+    'manage_monitoring_consent',
+}
+
+VIEW_MONITORING = 'view_monitoring'
+VIEW_MONITORING_TEAM = 'view_monitoring_team'
+VIEW_MONITORING_OPERATIONS = 'view_monitoring_operations'
+RESPOND_MONITORING = 'respond_monitoring'
+MANAGE_MONITORING_CONSENT = 'manage_monitoring_consent'
+
+MONITORING_PERMISSIONS = {
+    VIEW_MONITORING,
+    VIEW_MONITORING_TEAM,
+    VIEW_MONITORING_OPERATIONS,
+    RESPOND_MONITORING,
+    MANAGE_MONITORING_CONSENT,
 }
 
 IT_RESOLVE_PERMISSIONS = {'resolve_networks', 'resolve_software', 'resolve_hardware'}
@@ -72,6 +91,8 @@ MANAGER_PERMISSIONS = {
     'view_all_overtime',
     'approve_travel',
     'approve_overtime',
+    VIEW_MONITORING_TEAM,
+    RESPOND_MONITORING,
 }
 
 EMPLOYEE_PERMISSIONS = set()
@@ -147,9 +168,11 @@ def permissions_for(employee):
         # Networks also owns SOC response controls, including IP and user
         # whitelist/blacklist management.
         perms.update({'manage_access', 'manage_soc'})
+        perms.update({VIEW_MONITORING_OPERATIONS, RESPOND_MONITORING})
     if getattr(employee, 'is_it_manager', False) or getattr(employee, 'it_role', ''):
         perms.add('manage_it_teams')
         perms.update({'view_soc', 'respond_soc', 'manage_soc'})
+        perms.update({VIEW_MONITORING_OPERATIONS, RESPOND_MONITORING})
     if employee is not None:
         from django.utils import timezone
         from .models import AccessGrant

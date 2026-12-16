@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     'hr_modules',
     'collab',
     'soc',
+    'monitoring',
 ]
 
 MIDDLEWARE = [
@@ -194,6 +195,19 @@ SOC_AUTO_RESPONSE = os.environ.get('SOC_AUTO_RESPONSE', 'True') == 'True'
 # Secret required by the /cron/soc/ endpoint (Vercel cron).
 SOC_CRON_SECRET = os.environ.get('SOC_CRON_SECRET', '')
 
+MONITORING_AGENT_TOKEN_TTL_SECONDS = int(
+    os.environ.get('MONITORING_AGENT_TOKEN_TTL_SECONDS', '43200'))
+MONITORING_SNAPSHOT_MAX_BYTES = int(
+    os.environ.get('MONITORING_SNAPSHOT_MAX_BYTES', '300000'))
+MONITORING_ALERT_THRESHOLDS = {
+    'away_seconds': int(os.environ.get('MONITORING_AWAY_SECONDS', '300')),
+    'idle_seconds': int(os.environ.get('MONITORING_IDLE_SECONDS', '300')),
+    'phone_seconds': int(os.environ.get('MONITORING_PHONE_SECONDS', '180')),
+    'sleeping_seconds': int(os.environ.get('MONITORING_SLEEPING_SECONDS', '180')),
+    'repeat_window_seconds': int(
+        os.environ.get('MONITORING_REPEAT_WINDOW_SECONDS', '600')),
+}
+
 # File logging: on Vercel serverless only /tmp is writable, so the activity
 # log must live there; locally it stays next to the project root.
 if os.environ.get('VERCEL'):
@@ -230,6 +244,11 @@ LOGGING = {
             'propagate': False,
         },
         'soc': {
+            'handlers': ['console', 'file'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+        'monitoring': {
             'handlers': ['console', 'file'],
             'level': 'INFO',
             'propagate': False,

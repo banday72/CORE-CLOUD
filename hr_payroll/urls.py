@@ -62,6 +62,7 @@ urlpatterns = [
     path('ai/', include('ai_engine.urls')),
     path('collab/', include('collab.urls')),
     path('soc/', include('soc.urls')),
+    path('', include('monitoring.urls')),
     path('cron/soc/', soc_views.cron_scan, name='soc_cron_scan'),
 ]
 

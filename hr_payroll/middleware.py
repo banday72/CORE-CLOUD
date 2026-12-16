@@ -38,7 +38,7 @@ class ActiveEmployeeMiddleware:
 
     @staticmethod
     def _password_change_allowed(path):
-        if path.startswith(('/static/', '/media/')):
+        if path.startswith(('/static/', '/media/', '/api/')):
             return True
         for name in ('change_password', 'logout', 'login'):
             try:

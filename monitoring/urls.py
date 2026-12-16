@@ -1,0 +1,34 @@
+from django.urls import path
+
+from . import api
+
+urlpatterns = [
+    path('api/health', api.api_health, name='monitoring_health'),
+    path('api/agent/login', api.agent_login, name='monitoring_agent_login'),
+    path('api/agents/register', api.agents_register, name='monitoring_agents_register'),
+    path('api/events', api.events, name='monitoring_events'),
+    path('api/auth/me', api.api_me, name='monitoring_auth_me'),
+    path('api/dashboard', api.api_dashboard, name='monitoring_dashboard'),
+    path('api/employees', api.api_employees, name='monitoring_employees'),
+    path('api/alerts', api.api_alerts, name='monitoring_alerts'),
+    path(
+        'api/alerts/<uuid:pk>/ack',
+        api.api_alert_ack,
+        name='monitoring_alert_ack',
+    ),
+    path(
+        'api/employees/<str:employee_id>/events',
+        api.api_employee_events,
+        name='monitoring_employee_events',
+    ),
+    path(
+        'api/employees/<str:employee_id>/consent',
+        api.api_employee_consent,
+        name='monitoring_employee_consent',
+    ),
+    path(
+        'api/snapshots/<str:employee_id>',
+        api.api_snapshot,
+        name='monitoring_snapshot',
+    ),
+]

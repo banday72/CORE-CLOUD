@@ -1,0 +1,431 @@
+import json
+from functools import wraps
+
+from django.conf import settings
+from django.contrib.auth import authenticate
+from django.core.exceptions import PermissionDenied
+from django.http import JsonResponse
+from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_GET, require_POST
+
+from employees.audit import log_audit
+from employees.models import Employee
+
+from . import services as svc
+from .models import Agent, AgentSnapshot, Alert, MonitoringConsent, StatusEvent
+from .services import (
+    MANAGE_MONITORING_CONSENT,
+    RESPOND_MONITORING,
+    VIEW_MONITORING,
+    VIEW_MONITORING_OPERATIONS,
+    VIEW_MONITORING_TEAM,
+)
+
+STATUSES = {
+    'working_present',
+    'temporarily_looking_away',
+    'possibly_using_mobile_phone',
+    'possibly_sleeping',
+    'away_from_desk',
+    'no_person_detected',
+    'computer_idle',
+    'camera_unavailable',
+}
+
+
+def _error(message, status, **extra):
+    payload = {'ok': False, 'error': message}
+    payload.update(extra)
+    return JsonResponse(payload, status=status)
+
+
+def _body(request):
+    try:
+        data = json.loads((request.body or b'{}').decode('utf-8'))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _bearer(request):
+    value = request.META.get('HTTP_AUTHORIZATION', '').split()
+    if len(value) == 2 and value[0].lower() == 'bearer':
+        return value[1]
+    return ''
+
+
+def json_login_required(view):
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return _error('authentication_required', 401)
+        employee = svc.linked_employee(request.user)
+        if employee is not None and employee.must_change_password:
+            return _error('password_change_required', 403)
+        return view(request, *args, **kwargs)
+    return wrapped
+
+
+def permission_required(*allowed):
+    allowed = set(allowed)
+
+    def decorator(view):
+        @wraps(view)
+        def wrapped(request, *args, **kwargs):
+            permissions = svc.monitoring_permissions(request.user)
+            if not permissions & allowed:
+                return _error('forbidden', 403, required=sorted(allowed))
+            return view(request, *args, **kwargs)
+        return wrapped
+    return decorator
+
+
+def agent_required(view):
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        employee = svc.authenticate_agent_token(_bearer(request))
+        if employee is None:
+            return _error('invalid_or_expired_agent_token', 401)
+        request.monitoring_employee = employee
+        return view(request, *args, **kwargs)
+    return wrapped
+
+
+@csrf_exempt
+@require_GET
+def api_health(request):
+    return JsonResponse({'ok': True, 'time': svc.iso(timezone.now())})
+
+
+@csrf_exempt
+@require_POST
+def agent_login(request):
+    data = _body(request)
+    if data is None:
+        return _error('invalid_json', 400)
+    username = str(data.get('username') or data.get('employee_id') or '').strip()
+    password = data.get('password') or ''
+    if not username or not password:
+        return _error('username_and_password_required', 400)
+    try:
+        user = authenticate(request, username=username, password=password)
+    except PermissionDenied as exc:
+        return _error(str(exc), 403)
+    if user is None:
+        return _error('invalid_credentials', 401)
+    try:
+        employee = user.employee
+    except Employee.DoesNotExist:
+        return _error('employee_profile_required', 403)
+    if employee.status != 'active' or not employee.is_authorized:
+        return _error('employee_not_active', 403)
+    if employee.must_change_password:
+        return _error('password_change_required', 403)
+    if not svc.has_consent(employee):
+        return _error('consent_not_recorded', 403)
+    token = svc.issue_agent_token(user, employee)
+    ttl = int(getattr(
+        settings, 'MONITORING_AGENT_TOKEN_TTL_SECONDS', 12 * 60 * 60))
+    log_audit(
+        user=user, action='login', model_name='MonitoringAgent',
+        object_id=employee.employee_id,
+        description='Monitoring agent token issued',
+        request=request, category='auth', outcome='success',
+    )
+    return JsonResponse({
+        'ok': True,
+        'token': token,
+        'token_type': 'Bearer',
+        'expires_in': ttl,
+        'employee': {
+            'id': employee.employee_id,
+            'name': employee.full_name,
+        },
+        'server_time': svc.iso(timezone.now()),
+    })
+
+
+@csrf_exempt
+@require_POST
+@agent_required
+def agents_register(request):
+    data = _body(request)
+    if data is None:
+        return _error('invalid_json', 400)
+    employee = request.monitoring_employee
+    agent_id = str(data.get('agent_id') or '').strip()
+    employee_id = str(data.get('employee_id') or '').strip()
+    if not agent_id or not employee_id:
+        return _error('agent_id_and_employee_id_required', 400)
+    if employee_id != employee.employee_id:
+        return _error('agent_employee_mismatch', 403)
+    policy = data.get('policy')
+    if policy is not None and not isinstance(policy, dict):
+        return _error('invalid_policy', 400)
+    agent, _ = Agent.objects.update_or_create(
+        agent_id=agent_id,
+        defaults={
+            'employee': employee,
+            'computer_name': str(data.get('computer_name') or '')[:255],
+            'last_seen_at': timezone.now(),
+            'policy': policy or {},
+        },
+    )
+    return JsonResponse({
+        'ok': True,
+        'agent_id': agent.agent_id,
+        'employee_id': employee.employee_id,
+        'consent_confirmed': True,
+        'policy_thresholds': svc.alert_thresholds(agent),
+        'server_time': svc.iso(timezone.now()),
+    })
+
+
+@csrf_exempt
+@require_POST
+@agent_required
+def events(request):
+    data = _body(request)
+    if data is None:
+        return _error('invalid_json', 400)
+    employee = request.monitoring_employee
+    agent_id = str(data.get('agent_id') or '').strip()
+    employee_id = str(data.get('employee_id') or '').strip()
+    status = str(data.get('status') or '')
+    if not agent_id or employee_id != employee.employee_id:
+        return _error('agent_employee_mismatch', 403)
+    if status not in STATUSES:
+        return _error('invalid_status', 400)
+    try:
+        confidence = float(data.get('confidence', 0))
+    except (TypeError, ValueError):
+        return _error('invalid_confidence', 400)
+    confidence = min(1.0, max(0.0, confidence))
+    observed_at = svc.parse_observed_at(data.get('observed_at'))
+    agent = Agent.objects.filter(agent_id=agent_id).first()
+    if agent is None or agent.employee_id != employee.pk:
+        return _error('agent_not_registered', 403)
+    activity = data.get('computer_activity')
+    if not isinstance(activity, dict):
+        activity = {}
+    details = data.get('details')
+    if not isinstance(details, dict):
+        details = {}
+    snapshot = data.get('snapshot_jpg_base64')
+    if snapshot:
+        limit = int(getattr(settings, 'MONITORING_SNAPSHOT_MAX_BYTES', 300000))
+        if not isinstance(snapshot, str) or len(snapshot) > limit:
+            return _error('snapshot_too_large', 413)
+    agent.camera_available = bool(data.get('camera_available', True))
+    agent.monitoring_active = bool(data.get('monitoring_active', True))
+    agent.paused = bool(data.get('paused', False))
+    agent.last_seen_at = observed_at
+    policy = data.get('policy')
+    if isinstance(policy, dict):
+        agent.policy = policy
+    agent.save()
+    event = StatusEvent.objects.create(
+        employee=employee,
+        agent_id=agent_id,
+        status=status,
+        confidence=confidence,
+        details=details,
+        computer_activity='idle' if (
+            activity.get('is_idle') or status == 'computer_idle') else 'active',
+        camera_available=bool(data.get('camera_available', True)),
+        monitoring_active=bool(data.get('monitoring_active', True)),
+        observed_at=observed_at,
+    )
+    if snapshot:
+        AgentSnapshot.objects.update_or_create(
+            agent=agent,
+            defaults={
+                'employee': employee,
+                'image_jpg_base64': snapshot,
+                'captured_at': observed_at,
+            },
+        )
+    opened, resolved = svc.evaluate_alerts(
+        employee, agent, data, observed_at, confidence)
+    return JsonResponse({
+        'ok': True,
+        'event_id': str(event.id),
+        'alerts_opened': [alert.type for alert in opened],
+        'alerts_resolved': resolved,
+        'server_time': svc.iso(timezone.now()),
+    })
+
+
+@csrf_exempt
+@require_GET
+@json_login_required
+def api_me(request):
+    permissions = sorted(svc.monitoring_permissions(request.user))
+    employee = svc.linked_employee(request.user)
+    return JsonResponse({
+        'ok': True,
+        'admin': {
+            'username': request.user.username,
+            'role': svc.role_for_user(request.user),
+            'permissions': permissions,
+            'employee_id': employee.employee_id if employee else '',
+            'name': employee.full_name if employee else '',
+        },
+    })
+
+
+@csrf_exempt
+@require_GET
+@json_login_required
+@permission_required(
+    VIEW_MONITORING, VIEW_MONITORING_TEAM, VIEW_MONITORING_OPERATIONS)
+def api_employees(request):
+    queryset, _, scope = svc.monitoring_scope(request.user)
+    items = [
+        svc.employee_state(employee, redacted=scope == 'operations')
+        for employee in queryset.select_related('department')
+    ]
+    return JsonResponse(items, safe=False)
+
+
+@csrf_exempt
+@require_GET
+@json_login_required
+@permission_required(
+    VIEW_MONITORING, VIEW_MONITORING_TEAM, VIEW_MONITORING_OPERATIONS)
+def api_alerts(request):
+    status = request.GET.get('status', 'open')
+    alerts = svc.visible_alerts(request.user).filter(status=status)[:200]
+    items = [
+        svc.serialize_alert(
+            alert,
+            redacted=svc.role_for_user(request.user) == 'networks',
+        )
+        for alert in alerts
+    ]
+    return JsonResponse([item for item in items if item], safe=False)
+
+
+@csrf_exempt
+@require_POST
+@json_login_required
+@permission_required(RESPOND_MONITORING)
+@permission_required(
+    VIEW_MONITORING, VIEW_MONITORING_TEAM, VIEW_MONITORING_OPERATIONS)
+def api_alert_ack(request, pk):
+    alert = svc.visible_alerts(request.user).filter(pk=pk).first()
+    if alert is None:
+        return _error('alert_not_found', 404)
+    if alert.acknowledged_at is None:
+        alert.acknowledged_at = timezone.now()
+        alert.acknowledged_by = request.user
+        alert.save(update_fields=['acknowledged_at', 'acknowledged_by', 'updated_at'])
+    return JsonResponse({
+        'ok': True,
+        'alert': svc.serialize_alert(
+            alert,
+            redacted=svc.role_for_user(request.user) == 'networks',
+        ),
+    })
+
+
+@csrf_exempt
+@require_GET
+@json_login_required
+@permission_required(VIEW_MONITORING, VIEW_MONITORING_TEAM)
+def api_employee_events(request, employee_id):
+    employee = Employee.objects.filter(employee_id=employee_id).first()
+    if employee is None:
+        return _error('employee_not_found', 404)
+    if not svc.can_view_employee(request.user, employee):
+        return _error('forbidden', 403)
+    if not svc.has_consent(employee):
+        return _error('consent_not_recorded', 403)
+    events = StatusEvent.objects.filter(employee=employee).order_by(
+        '-observed_at')[:100]
+    return JsonResponse([svc.serialize_event(event) for event in events], safe=False)
+
+
+@csrf_exempt
+@require_POST
+@json_login_required
+@permission_required(MANAGE_MONITORING_CONSENT)
+def api_employee_consent(request, employee_id):
+    employee = Employee.objects.filter(employee_id=employee_id).first()
+    if employee is None:
+        return _error('employee_not_found', 404)
+    data = _body(request)
+    if data is None:
+        return _error('invalid_json', 400)
+    consent_given = bool(data.get('consent_given', False))
+    consent, _ = MonitoringConsent.objects.update_or_create(
+        employee=employee,
+        defaults={
+            'consent_given': consent_given,
+            'recorded_by': request.user,
+        },
+    )
+    log_audit(
+        user=request.user, action='monitoring_consent', model_name='Employee',
+        object_id=employee.employee_id,
+        description=(
+            'Monitoring consent granted' if consent_given
+            else 'Monitoring consent revoked'),
+        request=request, category='monitoring',
+        outcome='success',
+    )
+    return JsonResponse({
+        'ok': True,
+        'employee_id': employee.employee_id,
+        'consent_given': consent.consent_given,
+        'recorded_at': svc.iso(consent.recorded_at),
+    })
+
+
+@csrf_exempt
+@require_GET
+@json_login_required
+@permission_required(VIEW_MONITORING, VIEW_MONITORING_TEAM)
+def api_snapshot(request, employee_id):
+    employee = Employee.objects.filter(employee_id=employee_id).first()
+    if employee is None:
+        return _error('employee_not_found', 404)
+    if not svc.can_view_employee(request.user, employee):
+        return _error('forbidden', 403)
+    if not svc.has_consent(employee):
+        return _error('consent_not_recorded', 403)
+    snapshot = AgentSnapshot.objects.filter(employee=employee).first()
+    if snapshot is None:
+        return _error('snapshot_not_found', 404)
+    return JsonResponse({
+        'ok': True,
+        'employee_id': employee.employee_id,
+        'captured_at': svc.iso(snapshot.captured_at),
+        'image_jpg_base64': snapshot.image_jpg_base64,
+    })
+
+
+@csrf_exempt
+@require_GET
+@json_login_required
+@permission_required(
+    VIEW_MONITORING, VIEW_MONITORING_TEAM, VIEW_MONITORING_OPERATIONS)
+def api_dashboard(request):
+    queryset, _, scope = svc.monitoring_scope(request.user)
+    redacted = scope == 'operations'
+    alerts = svc.visible_alerts(request.user)[:200]
+    return JsonResponse({
+        'ok': True,
+        'employees': [
+            svc.employee_state(employee, redacted=redacted)
+            for employee in queryset.select_related('department')
+        ],
+        'alerts': [
+            item for item in (
+                svc.serialize_alert(alert, redacted=redacted)
+                for alert in alerts
+            ) if item
+        ],
+        'server_time': svc.iso(timezone.now()),
+    })
