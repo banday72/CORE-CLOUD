@@ -148,7 +148,7 @@
             <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'dashboard' %}">
                 <i class="fas fa-tachometer-alt nav-icon" style="color:#5dade2;"></i> Dashboard
             </a>
-            {% if can.view_monitoring or can.view_monitoring_team or can.view_monitoring_operations %}
+            {% if can.view_monitoring or can.view_monitoring_operations %}
             <a class="nav-link {% if request.resolver_match.url_name == 'monitoring_dashboard' %}active{% endif %}" href="{% url 'monitoring_dashboard' %}">
                 <i class="fas fa-desktop nav-icon" style="color:#1abc9c;"></i> Monitoring
             </a>
