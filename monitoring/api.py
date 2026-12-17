@@ -174,14 +174,14 @@ def browser_consent(request):
     preference.save()
     log_audit(
         user=request.user,
-        action='monitoring_browser_consent',
+        action='monitoring_consent',
         model_name='Employee',
         object_id=employee.employee_id,
         description=(
             'Browser monitoring enabled' if monitoring_enabled
             else 'Browser monitoring withdrawn'),
         request=request,
-        category='monitoring',
+        category='config',
         outcome='success',
     )
     return JsonResponse({
@@ -501,7 +501,7 @@ def api_employee_consent(request, employee_id):
         description=(
             'Monitoring consent granted' if consent_given
             else 'Monitoring consent revoked'),
-        request=request, category='monitoring',
+        request=request, category='config',
         outcome='success',
     )
     return JsonResponse({

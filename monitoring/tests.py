@@ -9,7 +9,8 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from employees.models import Department, Employee
+from employees.audit import log_audit
+from employees.models import AuditLog, Department, Employee
 from monitoring.models import (
     Agent,
     AgentSnapshot,
@@ -74,6 +75,17 @@ class MonitoringTestBase(TestCase):
 
 
 class AgentFlowTests(MonitoringTestBase):
+    def test_audit_field_lengths_are_bounded(self):
+        log_audit(
+            action='x' * 50,
+            category='y' * 50,
+            model_name='Employee',
+            object_id='AUDIT001',
+        )
+        entry = AuditLog.objects.latest('pk')
+        self.assertEqual(len(entry.action), 20)
+        self.assertEqual(len(entry.category), 20)
+
     def test_agent_login_register_and_event_flow(self):
         employee = self.employee('agentuser', 'EMP001')
         MonitoringConsent.objects.create(employee=employee, consent_given=True)
@@ -397,6 +409,10 @@ class BrowserMonitoringTests(MonitoringTestBase):
             content_type='application/json',
         )
         self.assertEqual(response.status_code, 200, response.content)
+        entry = AuditLog.objects.filter(
+            action='monitoring_consent', object_id='WEB002'
+        ).latest('timestamp')
+        self.assertIn('Browser monitoring enabled', entry.description)
         preference = BrowserMonitoringPreference.objects.get(employee=employee)
         self.assertTrue(preference.monitoring_enabled)
         self.assertFalse(preference.camera_enabled)

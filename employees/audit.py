@@ -22,6 +22,10 @@ def log_audit(user=None, action='', model_name='', object_id='', description='',
               request=None, severity='info', outcome='', category=''):
     from .models import AuditLog
     ip_address, user_agent, path = _request_meta(request)
+    action = action[:20]
+    category = category[:20]
+    severity = severity[:10]
+    outcome = outcome[:10]
 
     entry = AuditLog.objects.create(
         user=user,
