@@ -6,6 +6,7 @@ from django.contrib.auth import authenticate
 from django.core.exceptions import PermissionDenied
 from django.http import JsonResponse
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
@@ -104,6 +105,7 @@ def api_health(request):
     return JsonResponse({'ok': True, 'time': svc.iso(timezone.now())})
 
 
+@never_cache
 @require_GET
 @json_login_required
 def browser_config(request):
@@ -396,6 +398,7 @@ def api_me(request):
     })
 
 
+@never_cache
 @csrf_exempt
 @require_GET
 @json_login_required
@@ -417,6 +420,7 @@ def api_employees(request):
     return JsonResponse(items, safe=False)
 
 
+@never_cache
 @csrf_exempt
 @require_GET
 @json_login_required
@@ -458,6 +462,7 @@ def api_alert_ack(request, pk):
     })
 
 
+@never_cache
 @csrf_exempt
 @require_GET
 @json_login_required
@@ -511,6 +516,7 @@ def api_employee_consent(request, employee_id):
     })
 
 
+@never_cache
 @csrf_exempt
 @require_GET
 @json_login_required
@@ -536,6 +542,7 @@ def api_snapshot(request, employee_id):
     })
 
 
+@never_cache
 @csrf_exempt
 @require_GET
 @json_login_required

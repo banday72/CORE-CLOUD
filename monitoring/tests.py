@@ -263,6 +263,7 @@ class RoleScopeTests(MonitoringTestBase):
         employee_client.force_login(self.subordinate.user)
         response = employee_client.get('/api/monitoring/browser/config')
         self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn('no-store', response['Cache-Control'])
         data = response.json()
         self.assertTrue(data['eligible'])
         self.assertTrue(data['requires_employee_consent'])
@@ -283,6 +284,7 @@ class RoleScopeTests(MonitoringTestBase):
         client.force_login(self.network_user)
         response = client.get('/monitoring/')
         self.assertEqual(response.status_code, 200)
+        self.assertIn('no-store', response['Cache-Control'])
         self.assertNotContains(response, 'id="cc-consent-card"')
 
     def test_snapshot_access_is_limited_to_hr_and_superuser(self):
@@ -301,6 +303,7 @@ class RoleScopeTests(MonitoringTestBase):
         client.force_login(self.hr_user)
         response = client.get('/api/dashboard')
         self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn('no-store', response['Cache-Control'])
         item = next(
             item for item in response.json()['employees']
             if item['employee']['id'] == 'SUB001')

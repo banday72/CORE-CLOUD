@@ -157,6 +157,7 @@ async function ackAlert(id, button) {
     try {
         const response = await fetch(`/api/alerts/${encodeURIComponent(id)}/ack`, {
             method: 'POST',
+            cache: 'no-store',
             headers: {'X-Requested-With': 'XMLHttpRequest'}
         });
         if (!response.ok) throw new Error('Ack failed');
@@ -204,6 +205,7 @@ async function setConsent(employeeId, value, button) {
         const response = await fetch(`/api/employees/${encodeURIComponent(employeeId)}/consent`, {
             method: 'POST',
             credentials: 'same-origin',
+            cache: 'no-store',
             headers: {
                 'X-Requested-With': 'XMLHttpRequest',
                 'X-CSRFToken': csrfToken(),
@@ -262,8 +264,8 @@ async function loadMonitoring() {
         clearConsentError();
         const status = alertFilterEl.value;
         const [dashboardRes, alertsRes] = await Promise.all([
-            fetch('/api/dashboard', {headers: {'X-Requested-With': 'XMLHttpRequest'}}),
-            fetch(`/api/alerts?status=${encodeURIComponent(status)}`, {headers: {'X-Requested-With': 'XMLHttpRequest'}})
+            fetch('/api/dashboard', {headers: {'X-Requested-With': 'XMLHttpRequest'}, cache: 'no-store'}),
+            fetch(`/api/alerts?status=${encodeURIComponent(status)}`, {headers: {'X-Requested-With': 'XMLHttpRequest'}, cache: 'no-store'})
         ]);
         if (dashboardRes.status === 401 || alertsRes.status === 401) {
             window.location.href = '{% url "login" %}';

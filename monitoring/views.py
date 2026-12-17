@@ -1,9 +1,11 @@
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
+from django.views.decorators.cache import never_cache
 
 from employees.permissions import permissions_for_user
 
 
+@never_cache
 @login_required
 def monitoring_dashboard(request):
     perms = permissions_for_user(request.user)

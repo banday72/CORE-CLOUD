@@ -49,6 +49,7 @@
         var init = {
             method: options.method || 'GET',
             credentials: 'same-origin',
+            cache: 'no-store',
             headers: {
                 'X-Requested-With': 'XMLHttpRequest',
                 'X-CSRFToken': csrfToken()
@@ -120,6 +121,7 @@
             return fetch(url, {
                 method: 'POST',
                 credentials: 'omit',
+                cache: 'no-store',
                 headers: {
                     'X-Requested-With': 'XMLHttpRequest',
                     'Content-Type': 'application/json',
