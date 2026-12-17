@@ -9,7 +9,6 @@ def monitoring_dashboard(request):
     perms = permissions_for_user(request.user)
     if not (perms & {
         'view_monitoring',
-        'view_monitoring_team',
         'view_monitoring_operations',
     }):
         return redirect('dashboard')

@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django.contrib.auth.models import User
 from django.test import Client, TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from employees.models import Department, Employee
@@ -208,3 +209,19 @@ class RoleScopeTests(MonitoringTestBase):
             content_type='application/json',
         )
         self.assertEqual(response.status_code, 403)
+
+    def test_monitoring_page_is_visible_only_to_hr_and_networks(self):
+        for user in (self.hr_user, self.network_user):
+            client = Client()
+            client.force_login(user)
+            response = client.get('/monitoring/')
+            self.assertEqual(response.status_code, 200)
+
+        client = Client()
+        client.force_login(self.manager_user)
+        response = client.get('/monitoring/')
+        self.assertRedirects(response, reverse('dashboard'))
+
+        response = Client().get('/monitoring/')
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse('login'), response.url)
