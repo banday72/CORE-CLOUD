@@ -8,7 +8,13 @@ from django.urls import reverse
 from django.utils import timezone
 
 from employees.models import Department, Employee
-from monitoring.models import Alert, MonitoringConsent, StatusEvent
+from monitoring.models import (
+    AgentToken,
+    Alert,
+    BrowserMonitoringPreference,
+    MonitoringConsent,
+    StatusEvent,
+)
 
 
 class MonitoringTestBase(TestCase):
@@ -229,3 +235,137 @@ class RoleScopeTests(MonitoringTestBase):
         response = Client().get('/monitoring/')
         self.assertEqual(response.status_code, 302)
         self.assertIn(reverse('login'), response.url)
+
+
+class BrowserMonitoringTests(MonitoringTestBase):
+    def test_config_requires_employee_link_and_hr_consent(self):
+        user = User.objects.create_superuser(
+            'nolink', 'nolink@example.com', 'Passw0rd!')
+        client = Client()
+        client.force_login(user)
+        response = client.get('/api/monitoring/browser/config')
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()['error'], 'employee_profile_required')
+
+        employee = self.employee('webemp', 'WEB001')
+        client = Client()
+        client.force_login(employee.user)
+        response = client.get('/api/monitoring/browser/config')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(response.json()['eligible'])
+        self.assertTrue(response.json()['requires_employee_consent'])
+
+        MonitoringConsent.objects.create(employee=employee, consent_given=True)
+        response = client.get('/api/monitoring/browser/config')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()['eligible'])
+        self.assertEqual(response.json()['policy']['idle_seconds'], 300)
+
+    def test_consent_session_and_event_flow(self):
+        employee = self.employee('webflow', 'WEB002')
+        MonitoringConsent.objects.create(employee=employee, consent_given=True)
+        client = Client()
+        client.force_login(employee.user)
+
+        response = client.post(
+            '/api/monitoring/browser/consent',
+            data=json.dumps({'monitoring_enabled': True, 'camera_enabled': False}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        preference = BrowserMonitoringPreference.objects.get(employee=employee)
+        self.assertTrue(preference.monitoring_enabled)
+        self.assertFalse(preference.camera_enabled)
+        self.assertIsNotNone(preference.accepted_at)
+
+        response = client.post('/api/monitoring/browser/session')
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        token = data['token']
+        self.assertEqual(data['agent_id'], 'browser-WEB002')
+        self.assertFalse(data['policy']['camera_enabled'])
+        self.assertTrue(AgentToken.objects.filter(
+            employee=employee, source='browser').exists())
+
+        response = self.post_json('/api/agents/register', {
+            'agent_id': data['agent_id'],
+            'employee_id': 'WEB002',
+            'computer_name': 'WEB-BROWSER',
+            'policy': data['policy'],
+        }, token=token)
+        self.assertEqual(response.status_code, 200, response.content)
+
+        response = self.post_json('/api/events', {
+            'agent_id': data['agent_id'],
+            'employee_id': 'WEB002',
+            'status': 'camera_unavailable',
+            'confidence': 0.8,
+            'observed_at': timezone.now().isoformat(),
+            'camera_available': False,
+            'monitoring_active': True,
+            'paused': False,
+            'computer_activity': {
+                'idle_seconds': 0,
+                'is_idle': False,
+                'source': 'browser',
+                'visibility': 'visible',
+                'focused': True,
+            },
+            'details': {
+                'source': 'browser',
+                'camera_mode': 'off',
+                'reason': 'activity_only',
+            },
+        }, token=token)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(StatusEvent.objects.filter(employee=employee).count(), 1)
+        self.assertFalse(Alert.objects.filter(
+            employee=employee, type='camera_unavailable', status='open').exists())
+
+    def test_browser_session_requires_employee_opt_in(self):
+        employee = self.employee('webopt', 'WEB003')
+        MonitoringConsent.objects.create(employee=employee, consent_given=True)
+        client = Client()
+        client.force_login(employee.user)
+        response = client.post('/api/monitoring/browser/session')
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.json()['error'], 'browser_monitoring_not_enabled')
+
+    def test_browser_state_changes_require_csrf(self):
+        employee = self.employee('webcsrf', 'WEB004')
+        MonitoringConsent.objects.create(employee=employee, consent_given=True)
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(employee.user)
+        response = client.post(
+            '/api/monitoring/browser/consent',
+            data=json.dumps({'monitoring_enabled': True}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(BrowserMonitoringPreference.objects.filter(
+            employee=employee, monitoring_enabled=True).exists())
+
+    def test_browser_token_does_not_revoke_desktop_token(self):
+        employee = self.employee('webtoken', 'WEB005')
+        MonitoringConsent.objects.create(employee=employee, consent_given=True)
+        desktop = self.post_json('/api/agent/login', {
+            'username': 'webtoken',
+            'password': 'Passw0rd!',
+        }).json()['token']
+
+        client = Client()
+        client.force_login(employee.user)
+        client.post(
+            '/api/monitoring/browser/consent',
+            data=json.dumps({'monitoring_enabled': True}),
+            content_type='application/json',
+        )
+        response = client.post('/api/monitoring/browser/session')
+        self.assertEqual(response.status_code, 200, response.content)
+
+        self.assertTrue(AgentToken.objects.filter(
+            employee=employee, source='agent', revoked_at__isnull=True).exists())
+        self.assertTrue(AgentToken.objects.filter(
+            employee=employee, source='browser', revoked_at__isnull=True).exists())
+        self.assertTrue(desktop)

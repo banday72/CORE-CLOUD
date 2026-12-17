@@ -15,6 +15,7 @@ from .models import (
     AgentSnapshot,
     AgentToken,
     Alert,
+    BrowserMonitoringPreference,
     MonitoringConsent,
     StatusEvent,
 )
@@ -114,18 +115,53 @@ def has_consent(employee):
         employee=employee, consent_given=True).exists()
 
 
-def issue_agent_token(user, employee):
+def browser_preference(employee):
+    preference, _ = BrowserMonitoringPreference.objects.get_or_create(
+        employee=employee)
+    return preference
+
+
+def browser_eligible(employee):
+    return bool(
+        employee is not None
+        and employee.status == 'active'
+        and employee.is_authorized
+        and not employee.must_change_password
+        and has_consent(employee)
+    )
+
+
+def browser_agent_id(employee):
+    return f'browser-{employee.employee_id}'
+
+
+def browser_policy(preference):
+    active = bool(
+        preference.monitoring_enabled and preference.withdrawn_at is None)
+    return {
+        'source': 'browser',
+        'monitoring_enabled': active,
+        'camera_enabled': bool(active and preference.camera_enabled),
+        'snapshot_storage': False,
+        'policy_version': preference.policy_version,
+    }
+
+
+def issue_agent_token(user, employee, ttl_seconds=None, source='agent'):
     raw = secrets.token_urlsafe(48)
     token_hash = hashlib.sha256(raw.encode('utf-8')).hexdigest()
     now = timezone.now()
-    ttl = int(getattr(
-        settings, 'MONITORING_AGENT_TOKEN_TTL_SECONDS', 12 * 60 * 60))
+    if ttl_seconds is None:
+        ttl_seconds = getattr(
+            settings, 'MONITORING_AGENT_TOKEN_TTL_SECONDS', 12 * 60 * 60)
+    ttl = int(ttl_seconds)
     with transaction.atomic():
         AgentToken.objects.filter(
-            employee=employee, revoked_at__isnull=True
+            employee=employee, source=source, revoked_at__isnull=True
         ).update(revoked_at=now)
         AgentToken.objects.create(
             employee=employee,
+            source=source,
             token_hash=token_hash,
             expires_at=now + timedelta(seconds=ttl),
             created_by=user if getattr(user, 'is_authenticated', False) else None,
@@ -257,12 +293,15 @@ def evaluate_alerts(employee, agent, payload, observed_at, confidence):
 
     opened = []
     resolved = []
-    if not payload.get('camera_available', False) or payload.get('status') == 'camera_unavailable':
+    camera_off = details.get('camera_mode') == 'off'
+    if not camera_off and (
+            not payload.get('camera_available', False)
+            or payload.get('status') == 'camera_unavailable'):
         opened.append(upsert_open_alert(
             employee, payload['agent_id'], 'camera_unavailable', 'warning',
             'Webcam unavailable or permission missing', confidence, observed_at,
             {'observed_at': iso(observed_at)}))
-    elif resolve_open_alert(employee, 'camera_unavailable'):
+    elif not camera_off and resolve_open_alert(employee, 'camera_unavailable'):
         resolved.append('camera_unavailable')
 
     away_duration = duration_for(
@@ -412,6 +451,10 @@ def employee_state(employee, redacted=False):
             'camera_available': bool(agent.camera_available),
             'monitoring_active': bool(agent.monitoring_active),
             'paused': bool(agent.paused),
+            'source': (
+                'browser' if str(agent.agent_id).startswith('browser-')
+                else 'agent'
+            ),
         }
         if not redacted:
             public_agent.update({

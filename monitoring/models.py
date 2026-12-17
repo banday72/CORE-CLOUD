@@ -24,6 +24,7 @@ class AgentToken(models.Model):
     employee = models.ForeignKey(
         Employee, on_delete=models.CASCADE, related_name='monitoring_tokens')
     token_hash = models.CharField(max_length=64, unique=True)
+    source = models.CharField(max_length=30, default='agent', db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     revoked_at = models.DateTimeField(null=True, blank=True)
@@ -138,3 +139,18 @@ class AgentSnapshot(models.Model):
 
     def __str__(self):
         return f'{self.agent.agent_id}:snapshot'
+
+
+class BrowserMonitoringPreference(models.Model):
+    employee = models.OneToOneField(
+        Employee, on_delete=models.CASCADE,
+        related_name='browser_monitoring_preference')
+    monitoring_enabled = models.BooleanField(default=False)
+    camera_enabled = models.BooleanField(default=False)
+    policy_version = models.CharField(max_length=50, default='1.0')
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.employee.employee_id}:browser:{self.monitoring_enabled}'

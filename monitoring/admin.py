@@ -5,6 +5,7 @@ from .models import (
     AgentSnapshot,
     AgentToken,
     Alert,
+    BrowserMonitoringPreference,
     MonitoringConsent,
     StatusEvent,
 )
@@ -19,8 +20,17 @@ class MonitoringConsentAdmin(admin.ModelAdmin):
 
 @admin.register(AgentToken)
 class AgentTokenAdmin(admin.ModelAdmin):
-    list_display = ('employee', 'created_at', 'expires_at', 'revoked_at', 'last_used_at')
-    list_filter = ('revoked_at',)
+    list_display = ('employee', 'source', 'created_at', 'expires_at', 'revoked_at', 'last_used_at')
+    list_filter = ('source', 'revoked_at')
+    search_fields = ('employee__employee_id',)
+
+
+@admin.register(BrowserMonitoringPreference)
+class BrowserMonitoringPreferenceAdmin(admin.ModelAdmin):
+    list_display = (
+        'employee', 'monitoring_enabled', 'camera_enabled',
+        'accepted_at', 'withdrawn_at', 'updated_at')
+    list_filter = ('monitoring_enabled', 'camera_enabled')
     search_fields = ('employee__employee_id',)
 
 

@@ -98,6 +98,120 @@ def api_health(request):
     return JsonResponse({'ok': True, 'time': svc.iso(timezone.now())})
 
 
+@require_GET
+@json_login_required
+def browser_config(request):
+    employee = svc.linked_employee(request.user)
+    if employee is None:
+        return _error('employee_profile_required', 403)
+    preference = svc.browser_preference(employee)
+    eligible = svc.browser_eligible(employee)
+    enabled = bool(
+        preference.monitoring_enabled
+        and preference.withdrawn_at is None
+        and eligible)
+    return JsonResponse({
+        'ok': True,
+        'employee': {
+            'id': employee.employee_id,
+            'name': employee.full_name,
+        },
+        'eligible': eligible,
+        'reason': None if eligible else 'monitoring_not_available',
+        'monitoring_enabled': enabled,
+        'camera_enabled': bool(enabled and preference.camera_enabled),
+        'requires_employee_consent': not bool(
+            preference.accepted_at
+            and preference.monitoring_enabled
+            and preference.withdrawn_at is None),
+        'policy_version': preference.policy_version,
+        'accepted_at': svc.iso(preference.accepted_at),
+        'heartbeat_seconds': int(getattr(
+            settings, 'MONITORING_BROWSER_HEARTBEAT_SECONDS', 15)),
+        'policy': {
+            'idle_seconds': int(
+                getattr(settings, 'MONITORING_ALERT_THRESHOLDS', {})
+                .get('idle_seconds', 300)),
+        },
+        'server_time': svc.iso(timezone.now()),
+    })
+
+
+@require_POST
+@json_login_required
+def browser_consent(request):
+    employee = svc.linked_employee(request.user)
+    if employee is None:
+        return _error('employee_profile_required', 403)
+    data = _body(request)
+    if data is None:
+        return _error('invalid_json', 400)
+    monitoring_enabled = bool(data.get('monitoring_enabled', False))
+    camera_enabled = bool(data.get('camera_enabled', False))
+    preference = svc.browser_preference(employee)
+    if monitoring_enabled and not svc.browser_eligible(employee):
+        return _error('monitoring_not_available', 403)
+    now = timezone.now()
+    preference.monitoring_enabled = monitoring_enabled
+    preference.camera_enabled = bool(monitoring_enabled and camera_enabled)
+    if monitoring_enabled:
+        preference.accepted_at = preference.accepted_at or now
+        preference.withdrawn_at = None
+    else:
+        preference.withdrawn_at = now
+        preference.camera_enabled = False
+    preference.policy_version = str(
+        data.get('policy_version') or preference.policy_version or '1.0')[:50]
+    preference.save()
+    log_audit(
+        user=request.user,
+        action='monitoring_browser_consent',
+        model_name='Employee',
+        object_id=employee.employee_id,
+        description=(
+            'Browser monitoring enabled' if monitoring_enabled
+            else 'Browser monitoring withdrawn'),
+        request=request,
+        category='monitoring',
+        outcome='success',
+    )
+    return JsonResponse({
+        'ok': True,
+        'monitoring_enabled': preference.monitoring_enabled,
+        'camera_enabled': preference.camera_enabled,
+        'policy_version': preference.policy_version,
+        'accepted_at': svc.iso(preference.accepted_at),
+        'withdrawn_at': svc.iso(preference.withdrawn_at),
+    })
+
+
+@require_POST
+@json_login_required
+def browser_session(request):
+    employee = svc.linked_employee(request.user)
+    if employee is None:
+        return _error('employee_profile_required', 403)
+    preference = svc.browser_preference(employee)
+    if not preference.monitoring_enabled or preference.withdrawn_at is not None:
+        return _error('browser_monitoring_not_enabled', 403)
+    if not svc.browser_eligible(employee):
+        return _error('monitoring_not_available', 403)
+    ttl = int(getattr(
+        settings, 'MONITORING_BROWSER_TOKEN_TTL_SECONDS', 15 * 60))
+    token = svc.issue_agent_token(
+        request.user, employee, ttl_seconds=ttl, source='browser')
+    return JsonResponse({
+        'ok': True,
+        'token': token,
+        'token_type': 'Bearer',
+        'expires_in': ttl,
+        'agent_id': svc.browser_agent_id(employee),
+        'employee_id': employee.employee_id,
+        'policy': svc.browser_policy(preference),
+        'server_time': svc.iso(timezone.now()),
+    })
+
+
 @csrf_exempt
 @require_POST
 def agent_login(request):

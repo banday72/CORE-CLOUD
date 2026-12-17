@@ -10,6 +10,21 @@ urlpatterns = [
         name='monitoring_dashboard',
     ),
     path('api/health', api.api_health, name='monitoring_health'),
+    path(
+        'api/monitoring/browser/config',
+        api.browser_config,
+        name='monitoring_browser_config',
+    ),
+    path(
+        'api/monitoring/browser/consent',
+        api.browser_consent,
+        name='monitoring_browser_consent',
+    ),
+    path(
+        'api/monitoring/browser/session',
+        api.browser_session,
+        name='monitoring_browser_session',
+    ),
     path('api/agent/login', api.agent_login, name='monitoring_agent_login'),
     path('api/agents/register', api.agents_register, name='monitoring_agents_register'),
     path('api/events', api.events, name='monitoring_events'),

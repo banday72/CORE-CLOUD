@@ -187,7 +187,7 @@ async function loadMonitoring() {
         tr.innerHTML = `
             <td>
                 <div class="fw-semibold">${esc(employee.name || employee.id || '-')}</div>
-                <div class="small text-muted">${esc(employee.id || '')}</div>
+                <div class="small text-muted">${esc(employee.id || '')}${item.agent?.source ? ' · ' + esc(item.agent.source) : ''}</div>
             </td>
             <td><span class="badge bg-${badge(event.status)}">${esc(humanStatus(event.status))}</span></td>
             <td>${esc(fmtTime(event.observed_at || item.agent?.last_seen_at))}</td>
