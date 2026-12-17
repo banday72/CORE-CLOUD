@@ -396,8 +396,13 @@ def api_me(request):
     VIEW_MONITORING, VIEW_MONITORING_TEAM, VIEW_MONITORING_OPERATIONS)
 def api_employees(request):
     queryset, _, scope = svc.monitoring_scope(request.user)
+    snapshot_allowed = svc.can_view_snapshot(request.user)
     items = [
-        svc.employee_state(employee, redacted=scope == 'operations')
+        svc.employee_state(
+            employee,
+            redacted=scope == 'operations',
+            snapshot_allowed=snapshot_allowed,
+        )
         for employee in queryset.select_related('department')
     ]
     return JsonResponse(items, safe=False)
@@ -502,6 +507,8 @@ def api_employee_consent(request, employee_id):
 @json_login_required
 @permission_required(VIEW_MONITORING, VIEW_MONITORING_TEAM)
 def api_snapshot(request, employee_id):
+    if not svc.can_view_snapshot(request.user):
+        return _error('snapshot_forbidden', 403)
     employee = Employee.objects.filter(employee_id=employee_id).first()
     if employee is None:
         return _error('employee_not_found', 404)
@@ -528,11 +535,16 @@ def api_snapshot(request, employee_id):
 def api_dashboard(request):
     queryset, _, scope = svc.monitoring_scope(request.user)
     redacted = scope == 'operations'
+    snapshot_allowed = svc.can_view_snapshot(request.user)
     alerts = svc.visible_alerts(request.user)[:200]
     return JsonResponse({
         'ok': True,
         'employees': [
-            svc.employee_state(employee, redacted=redacted)
+            svc.employee_state(
+                employee,
+                redacted=redacted,
+                snapshot_allowed=snapshot_allowed,
+            )
             for employee in queryset.select_related('department')
         ],
         'alerts': [

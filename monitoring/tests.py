@@ -9,6 +9,8 @@ from django.utils import timezone
 
 from employees.models import Department, Employee
 from monitoring.models import (
+    Agent,
+    AgentSnapshot,
     AgentToken,
     Alert,
     BrowserMonitoringPreference,
@@ -235,6 +237,47 @@ class RoleScopeTests(MonitoringTestBase):
         response = Client().get('/monitoring/')
         self.assertEqual(response.status_code, 302)
         self.assertIn(reverse('login'), response.url)
+
+    def test_snapshot_access_is_limited_to_hr_and_superuser(self):
+        agent = Agent.objects.create(
+            agent_id='snap-agent', employee=self.subordinate)
+        AgentSnapshot.objects.create(
+            agent=agent,
+            employee=self.subordinate,
+            image_jpg_base64='aGVsbG8=',
+            captured_at=timezone.now(),
+        )
+        MonitoringConsent.objects.create(
+            employee=self.subordinate, consent_given=True)
+
+        client = Client()
+        client.force_login(self.hr_user)
+        response = client.get('/api/dashboard')
+        self.assertEqual(response.status_code, 200, response.content)
+        item = next(
+            item for item in response.json()['employees']
+            if item['employee']['id'] == 'SUB001')
+        self.assertEqual(item['snapshot']['image_jpg_base64'], 'aGVsbG8=')
+        response = client.get('/api/snapshots/SUB001')
+        self.assertEqual(response.status_code, 200, response.content)
+
+        client = Client()
+        client.force_login(self.manager_user)
+        response = client.get('/api/dashboard')
+        item = next(
+            item for item in response.json()['employees']
+            if item['employee']['id'] == 'SUB001')
+        self.assertIsNone(item['snapshot'])
+        response = client.get('/api/snapshots/SUB001')
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()['error'], 'snapshot_forbidden')
+
+        superuser = User.objects.create_superuser(
+            'snaproot', 'snaproot@example.com', 'Passw0rd!')
+        client = Client()
+        client.force_login(superuser)
+        response = client.get('/api/snapshots/SUB001')
+        self.assertEqual(response.status_code, 200, response.content)
 
 
 class BrowserMonitoringTests(MonitoringTestBase):

@@ -110,6 +110,13 @@ def can_view_employee(user, employee):
     return queryset.filter(pk=employee.pk).exists()
 
 
+def can_view_snapshot(user):
+    return bool(
+        getattr(user, 'is_authenticated', False)
+        and (getattr(user, 'is_superuser', False) or role_for_user(user) == 'hr')
+    )
+
+
 def has_consent(employee):
     return MonitoringConsent.objects.filter(
         employee=employee, consent_given=True).exists()
@@ -422,7 +429,9 @@ def serialize_alert(alert, redacted=False):
     }
 
 
-def employee_state(employee, redacted=False):
+def employee_state(employee, redacted=False, snapshot_allowed=None):
+    if snapshot_allowed is None:
+        snapshot_allowed = not redacted
     employee = Employee.objects.select_related('department').get(pk=employee.pk)
     agent = Agent.objects.filter(employee=employee).order_by('-last_seen_at').first()
     last_event = StatusEvent.objects.filter(employee=employee).order_by(
@@ -484,7 +493,7 @@ def employee_state(employee, redacted=False):
         if serialized is not None:
             public_alerts.append(serialized)
     public_snapshot = None
-    if snapshot is not None and not redacted:
+    if snapshot is not None and snapshot_allowed:
         public_snapshot = {
             'employee_id': employee.employee_id,
             'captured_at': iso(snapshot.captured_at),
