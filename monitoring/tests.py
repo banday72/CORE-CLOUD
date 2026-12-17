@@ -3,7 +3,9 @@ from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth.models import User
+from django.db import connection
 from django.test import Client, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -228,6 +230,8 @@ class RoleScopeTests(MonitoringTestBase):
             client.force_login(user)
             response = client.get('/monitoring/')
             self.assertEqual(response.status_code, 200)
+            self.assertContains(response, "fetch('/api/dashboard'")
+            self.assertNotContains(response, '/api/alerts?status=')
 
         client = Client()
         client.force_login(self.manager_user)
@@ -238,6 +242,14 @@ class RoleScopeTests(MonitoringTestBase):
         self.assertEqual(response.status_code, 302)
         self.assertIn(reverse('login'), response.url)
 
+    def test_dashboard_uses_bounded_queries(self):
+        client = Client()
+        client.force_login(self.hr_user)
+        with CaptureQueriesContext(connection) as captured:
+            response = client.get('/api/dashboard')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertLess(len(captured), 30)
+
     def test_hr_can_manage_consent_and_employee_config_reflects_it(self):
         client = Client()
         client.force_login(self.hr_user)
@@ -247,6 +259,7 @@ class RoleScopeTests(MonitoringTestBase):
 
         response = client.get('/api/dashboard')
         self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn('alerts', response.json())
         item = next(
             item for item in response.json()['employees']
             if item['employee']['id'] == 'SUB001')

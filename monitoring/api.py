@@ -407,16 +407,12 @@ def api_me(request):
 def api_employees(request):
     queryset, _, scope = svc.monitoring_scope(request.user)
     snapshot_allowed = svc.can_view_snapshot(request.user)
-    consent_ids = _consent_ids()
-    items = [
-        svc.employee_state(
-            employee,
-            redacted=scope == 'operations',
-            snapshot_allowed=snapshot_allowed,
-            consent_given=employee.pk in consent_ids,
-        )
-        for employee in queryset.select_related('department')
-    ]
+    items = svc.employee_states_bulk(
+        queryset.select_related('department'),
+        redacted=scope == 'operations',
+        snapshot_allowed=snapshot_allowed,
+        consent_ids=_consent_ids(),
+    )
     return JsonResponse(items, safe=False)
 
 
@@ -553,18 +549,14 @@ def api_dashboard(request):
     redacted = scope == 'operations'
     snapshot_allowed = svc.can_view_snapshot(request.user)
     alerts = svc.visible_alerts(request.user)[:200]
-    consent_ids = _consent_ids()
     return JsonResponse({
         'ok': True,
-        'employees': [
-            svc.employee_state(
-                employee,
-                redacted=redacted,
-                snapshot_allowed=snapshot_allowed,
-                consent_given=employee.pk in consent_ids,
-            )
-            for employee in queryset.select_related('department')
-        ],
+        'employees': svc.employee_states_bulk(
+            queryset.select_related('department'),
+            redacted=redacted,
+            snapshot_allowed=snapshot_allowed,
+            consent_ids=_consent_ids(),
+        ),
         'alerts': [
             item for item in (
                 svc.serialize_alert(alert, redacted=redacted)

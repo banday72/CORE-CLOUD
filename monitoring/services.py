@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import BooleanField, Case, OuterRef, Subquery, Value, When
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -437,18 +438,10 @@ def serialize_alert(alert, redacted=False):
     }
 
 
-def employee_state(
-    employee, redacted=False, snapshot_allowed=None, consent_given=None
+def _serialize_employee_state(
+    employee, agent, last_event, alerts, snapshot, has_snapshot_image=False,
+    redacted=False, snapshot_allowed=True, consent_given=False,
 ):
-    if snapshot_allowed is None:
-        snapshot_allowed = not redacted
-    agent = Agent.objects.filter(employee=employee).order_by('-last_seen_at').first()
-    last_event = StatusEvent.objects.filter(employee=employee).order_by(
-        '-observed_at').first()
-    alerts = Alert.objects.filter(employee=employee, status='open').order_by(
-        '-last_seen_at')[:20]
-    snapshot = AgentSnapshot.objects.filter(employee=employee).values(
-        'captured_at', 'updated_at').first()
     department = getattr(employee, 'department', None)
     public_employee = {
         'id': employee.employee_id,
@@ -508,8 +501,7 @@ def employee_state(
             'employee_id': employee.employee_id,
             'captured_at': iso(snapshot['captured_at']),
             'updated_at': iso(snapshot['updated_at']),
-            'has_image': AgentSnapshot.objects.filter(employee=employee).exclude(
-                image_jpg_base64='').exists(),
+            'has_image': bool(has_snapshot_image),
         }
     return {
         'employee': public_employee,
@@ -517,10 +509,103 @@ def employee_state(
         'lastEvent': public_event,
         'openAlerts': public_alerts,
         'snapshot': public_snapshot,
-        'consent_given': (
+        'consent_given': bool(consent_given),
+    }
+
+
+def employee_state(
+    employee, redacted=False, snapshot_allowed=None, consent_given=None
+):
+    if snapshot_allowed is None:
+        snapshot_allowed = not redacted
+    agent = Agent.objects.filter(employee=employee).order_by('-last_seen_at').first()
+    last_event = StatusEvent.objects.filter(employee=employee).order_by(
+        '-observed_at').first()
+    alerts = Alert.objects.filter(employee=employee, status='open').order_by(
+        '-last_seen_at')[:20]
+    snapshot = AgentSnapshot.objects.filter(employee=employee).values(
+        'captured_at', 'updated_at').first()
+    has_snapshot_image = False
+    if snapshot is not None and snapshot_allowed:
+        has_snapshot_image = AgentSnapshot.objects.filter(employee=employee).exclude(
+            image_jpg_base64='').exists()
+    return _serialize_employee_state(
+        employee,
+        agent,
+        last_event,
+        alerts,
+        snapshot,
+        has_snapshot_image=has_snapshot_image,
+        redacted=redacted,
+        snapshot_allowed=snapshot_allowed,
+        consent_given=(
             has_consent(employee) if consent_given is None else bool(consent_given)
         ),
+    )
+
+
+def employee_states_bulk(
+    employees, redacted=False, snapshot_allowed=False, consent_ids=None
+):
+    employees = list(employees)
+    if not employees:
+        return []
+    employee_ids = [employee.pk for employee in employees]
+    if consent_ids is None:
+        consent_ids = set(MonitoringConsent.objects.filter(
+            consent_given=True, employee_id__in=employee_ids
+        ).values_list('employee_id', flat=True))
+    agents = {}
+    for agent in Agent.objects.filter(employee_id__in=employee_ids).order_by(
+        'employee_id', '-last_seen_at'
+    ):
+        agents.setdefault(agent.employee_id, agent)
+    latest_event_ids = StatusEvent.objects.filter(
+        employee_id=OuterRef('employee_id')
+    ).order_by('-observed_at').values('pk')[:1]
+    events = {
+        event.employee_id: event for event in StatusEvent.objects.filter(
+            employee_id__in=employee_ids, pk__in=Subquery(latest_event_ids)
+        )
     }
+    alerts = {}
+    for alert in Alert.objects.filter(
+        employee_id__in=employee_ids, status='open'
+    ).select_related('employee', 'acknowledged_by').order_by(
+        'employee_id', '-last_seen_at'
+    ):
+        bucket = alerts.setdefault(alert.employee_id, [])
+        if len(bucket) < 20:
+            bucket.append(alert)
+    snapshots = {}
+    if snapshot_allowed:
+        snapshots = {
+            row['employee_id']: row for row in AgentSnapshot.objects.filter(
+                employee_id__in=employee_ids
+            ).annotate(
+                has_image=Case(
+                    When(image_jpg_base64='', then=Value(False)),
+                    default=Value(True),
+                    output_field=BooleanField(),
+                )
+            ).values('employee_id', 'captured_at', 'updated_at', 'has_image')
+        }
+    return [
+        _serialize_employee_state(
+            employee,
+            agents.get(employee.pk),
+            events.get(employee.pk),
+            alerts.get(employee.pk, []),
+            snapshots.get(employee.pk),
+            has_snapshot_image=bool(
+                snapshots.get(employee.pk, {}).get('has_image')
+            ),
+            redacted=redacted,
+            snapshot_allowed=snapshot_allowed,
+            consent_given=employee.pk in consent_ids,
+        )
+        for employee in employees
+    ]
 
 
 def visible_alerts(user):

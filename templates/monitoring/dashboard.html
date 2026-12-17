@@ -61,7 +61,7 @@
     <div class="card-header d-flex justify-content-between align-items-center gap-2">
         <div>
             <strong>Live Activity</strong>
-            <div class="small text-muted">Auto-refreshes every 10 seconds</div>
+            <div class="small text-muted">Auto-refreshes every 30 seconds</div>
         </div>
         <div class="d-flex align-items-center gap-2">
             <select id="alertFilter" class="form-select form-select-sm" style="max-width:140px;">
@@ -263,17 +263,17 @@ async function loadMonitoring() {
         clearError();
         clearConsentError();
         const status = alertFilterEl.value;
-        const [dashboardRes, alertsRes] = await Promise.all([
-            fetch('/api/dashboard', {headers: {'X-Requested-With': 'XMLHttpRequest'}, cache: 'no-store'}),
-            fetch(`/api/alerts?status=${encodeURIComponent(status)}`, {headers: {'X-Requested-With': 'XMLHttpRequest'}, cache: 'no-store'})
-        ]);
-        if (dashboardRes.status === 401 || alertsRes.status === 401) {
+        updatedEl.textContent = 'Refreshing...';
+        const dashboardRes = await fetch('/api/dashboard', {headers: {'X-Requested-With': 'XMLHttpRequest'}, cache: 'no-store'});
+        if (dashboardRes.status === 401) {
             window.location.href = '{% url "login" %}';
             return;
         }
-        if (!dashboardRes.ok || !alertsRes.ok) throw new Error('Monitoring request failed');
+        if (!dashboardRes.ok) throw new Error('Monitoring request failed');
         const dashboard = await dashboardRes.json();
-        const alerts = await alertsRes.json();
+        const alerts = (dashboard.alerts || []).filter(
+            (alert) => alert.status === status
+        );
         const alertByEmployee = new Map();
         for (const alert of alerts) {
             if (!alertByEmployee.has(alert.employee_id)) alertByEmployee.set(alert.employee_id, alert);
