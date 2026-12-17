@@ -252,58 +252,66 @@ function renderConsent(items) {
     });
 }
 
+let loadingMonitoring = false;
+
 async function loadMonitoring() {
-    clearError();
-    clearConsentError();
-    const status = alertFilterEl.value;
-    const [dashboardRes, alertsRes] = await Promise.all([
-        fetch('/api/dashboard', {headers: {'X-Requested-With': 'XMLHttpRequest'}}),
-        fetch(`/api/alerts?status=${encodeURIComponent(status)}`, {headers: {'X-Requested-With': 'XMLHttpRequest'}})
-    ]);
-    if (dashboardRes.status === 401 || alertsRes.status === 401) {
-        window.location.href = '{% url "login" %}';
-        return;
+    if (loadingMonitoring) return;
+    loadingMonitoring = true;
+    try {
+        clearError();
+        clearConsentError();
+        const status = alertFilterEl.value;
+        const [dashboardRes, alertsRes] = await Promise.all([
+            fetch('/api/dashboard', {headers: {'X-Requested-With': 'XMLHttpRequest'}}),
+            fetch(`/api/alerts?status=${encodeURIComponent(status)}`, {headers: {'X-Requested-With': 'XMLHttpRequest'}})
+        ]);
+        if (dashboardRes.status === 401 || alertsRes.status === 401) {
+            window.location.href = '{% url "login" %}';
+            return;
+        }
+        if (!dashboardRes.ok || !alertsRes.ok) throw new Error('Monitoring request failed');
+        const dashboard = await dashboardRes.json();
+        const alerts = await alertsRes.json();
+        const alertByEmployee = new Map();
+        for (const alert of alerts) {
+            if (!alertByEmployee.has(alert.employee_id)) alertByEmployee.set(alert.employee_id, alert);
+        }
+        const items = dashboard.employees || [];
+        renderConsent(items);
+        countEl.textContent = items.length;
+        alertsEl.textContent = alerts.length;
+        updatedEl.textContent = fmtTime(dashboard.server_time);
+        rowsEl.innerHTML = '';
+        if (!items.length) {
+            rowsEl.innerHTML = '<tr><td colspan="6" class="text-muted">No employees in scope.</td></tr>';
+            return;
+        }
+        for (const item of items) {
+            const employee = item.employee || {};
+            const event = item.lastEvent || {};
+            const alert = alertByEmployee.get(employee.id);
+            const action = alert && canRespond && status === 'open' && !alert.acknowledged_at
+                ? `<button class="btn btn-sm btn-outline-danger" data-ack="${esc(alert.id)}">Ack</button>`
+                : '-';
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>
+                    <div class="fw-semibold">${esc(employee.name || employee.id || '-')}</div>
+                    <div class="small text-muted">${esc(employee.id || '')}${item.agent?.source ? ' · ' + esc(item.agent.source) : ''}</div>
+                </td>
+                <td><span class="badge bg-${badge(event.status)}">${esc(humanStatus(event.status))}</span></td>
+                <td>${esc(fmtTime(event.observed_at || item.agent?.last_seen_at))}</td>
+                <td>${item.agent?.camera_available ? 'Yes' : 'No'}</td>
+                <td>${alert ? `<span class="text-danger fw-semibold">${esc(alert.type.replaceAll('_', ' '))}</span>` : '<span class="text-muted">None</span>'}</td>
+                <td>${action}</td>`;
+            rowsEl.appendChild(tr);
+        }
+        rowsEl.querySelectorAll('[data-ack]').forEach((button) => {
+            button.addEventListener('click', () => ackAlert(button.dataset.ack, button));
+        });
+    } finally {
+        loadingMonitoring = false;
     }
-    if (!dashboardRes.ok || !alertsRes.ok) throw new Error('Monitoring request failed');
-    const dashboard = await dashboardRes.json();
-    const alerts = await alertsRes.json();
-    const alertByEmployee = new Map();
-    for (const alert of alerts) {
-        if (!alertByEmployee.has(alert.employee_id)) alertByEmployee.set(alert.employee_id, alert);
-    }
-    const items = dashboard.employees || [];
-    renderConsent(items);
-    countEl.textContent = items.length;
-    alertsEl.textContent = alerts.length;
-    updatedEl.textContent = fmtTime(dashboard.server_time);
-    rowsEl.innerHTML = '';
-    if (!items.length) {
-        rowsEl.innerHTML = '<tr><td colspan="6" class="text-muted">No employees in scope.</td></tr>';
-        return;
-    }
-    for (const item of items) {
-        const employee = item.employee || {};
-        const event = item.lastEvent || {};
-        const alert = alertByEmployee.get(employee.id);
-        const action = alert && canRespond && status === 'open' && !alert.acknowledged_at
-            ? `<button class="btn btn-sm btn-outline-danger" data-ack="${esc(alert.id)}">Ack</button>`
-            : '-';
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-            <td>
-                <div class="fw-semibold">${esc(employee.name || employee.id || '-')}</div>
-                <div class="small text-muted">${esc(employee.id || '')}${item.agent?.source ? ' · ' + esc(item.agent.source) : ''}</div>
-            </td>
-            <td><span class="badge bg-${badge(event.status)}">${esc(humanStatus(event.status))}</span></td>
-            <td>${esc(fmtTime(event.observed_at || item.agent?.last_seen_at))}</td>
-            <td>${item.agent?.camera_available ? 'Yes' : 'No'}</td>
-            <td>${alert ? `<span class="text-danger fw-semibold">${esc(alert.type.replaceAll('_', ' '))}</span>` : '<span class="text-muted">None</span>'}</td>
-            <td>${action}</td>`;
-        rowsEl.appendChild(tr);
-    }
-    rowsEl.querySelectorAll('[data-ack]').forEach((button) => {
-        button.addEventListener('click', () => ackAlert(button.dataset.ack, button));
-    });
 }
 
 document.getElementById('refreshMonitoring').addEventListener('click', () => {
@@ -316,6 +324,6 @@ alertFilterEl.addEventListener('change', () => {
 loadMonitoring().catch(() => showError('Could not load monitoring data.'));
 setInterval(() => {
     loadMonitoring().catch(() => {});
-}, 10000);
+}, 30000);
 </script>
 {% endblock %}

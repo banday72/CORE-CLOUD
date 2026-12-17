@@ -304,9 +304,15 @@ class RoleScopeTests(MonitoringTestBase):
         item = next(
             item for item in response.json()['employees']
             if item['employee']['id'] == 'SUB001')
-        self.assertEqual(item['snapshot']['image_jpg_base64'], 'aGVsbG8=')
+        self.assertTrue(item['snapshot']['has_image'])
+        self.assertNotIn('image_jpg_base64', item['snapshot'])
+        self.assertNotIn(b'aGVsbG8=', response.content)
+        employee_response = client.get('/api/employees')
+        self.assertEqual(employee_response.status_code, 200, employee_response.content)
+        self.assertNotIn(b'aGVsbG8=', employee_response.content)
         response = client.get('/api/snapshots/SUB001')
         self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['image_jpg_base64'], 'aGVsbG8=')
 
         client = Client()
         client.force_login(self.manager_user)

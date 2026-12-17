@@ -22,6 +22,12 @@ from .services import (
     VIEW_MONITORING_TEAM,
 )
 
+
+def _consent_ids():
+    return set(MonitoringConsent.objects.filter(
+        consent_given=True).values_list('employee_id', flat=True))
+
+
 STATUSES = {
     'working_present',
     'temporarily_looking_away',
@@ -398,11 +404,13 @@ def api_me(request):
 def api_employees(request):
     queryset, _, scope = svc.monitoring_scope(request.user)
     snapshot_allowed = svc.can_view_snapshot(request.user)
+    consent_ids = _consent_ids()
     items = [
         svc.employee_state(
             employee,
             redacted=scope == 'operations',
             snapshot_allowed=snapshot_allowed,
+            consent_given=employee.pk in consent_ids,
         )
         for employee in queryset.select_related('department')
     ]
@@ -538,6 +546,7 @@ def api_dashboard(request):
     redacted = scope == 'operations'
     snapshot_allowed = svc.can_view_snapshot(request.user)
     alerts = svc.visible_alerts(request.user)[:200]
+    consent_ids = _consent_ids()
     return JsonResponse({
         'ok': True,
         'employees': [
@@ -545,6 +554,7 @@ def api_dashboard(request):
                 employee,
                 redacted=redacted,
                 snapshot_allowed=snapshot_allowed,
+                consent_given=employee.pk in consent_ids,
             )
             for employee in queryset.select_related('department')
         ],

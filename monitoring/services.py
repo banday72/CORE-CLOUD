@@ -437,16 +437,18 @@ def serialize_alert(alert, redacted=False):
     }
 
 
-def employee_state(employee, redacted=False, snapshot_allowed=None):
+def employee_state(
+    employee, redacted=False, snapshot_allowed=None, consent_given=None
+):
     if snapshot_allowed is None:
         snapshot_allowed = not redacted
-    employee = Employee.objects.select_related('department').get(pk=employee.pk)
     agent = Agent.objects.filter(employee=employee).order_by('-last_seen_at').first()
     last_event = StatusEvent.objects.filter(employee=employee).order_by(
         '-observed_at').first()
     alerts = Alert.objects.filter(employee=employee, status='open').order_by(
-        '-last_seen_at')
-    snapshot = AgentSnapshot.objects.filter(employee=employee).first()
+        '-last_seen_at')[:20]
+    snapshot = AgentSnapshot.objects.filter(employee=employee).values(
+        'captured_at', 'updated_at').first()
     department = getattr(employee, 'department', None)
     public_employee = {
         'id': employee.employee_id,
@@ -504,10 +506,10 @@ def employee_state(employee, redacted=False, snapshot_allowed=None):
     if snapshot is not None and snapshot_allowed:
         public_snapshot = {
             'employee_id': employee.employee_id,
-            'captured_at': iso(snapshot.captured_at),
-            'updated_at': iso(snapshot.updated_at),
-            'has_image': bool(snapshot.image_jpg_base64),
-            'image_jpg_base64': snapshot.image_jpg_base64,
+            'captured_at': iso(snapshot['captured_at']),
+            'updated_at': iso(snapshot['updated_at']),
+            'has_image': AgentSnapshot.objects.filter(employee=employee).exclude(
+                image_jpg_base64='').exists(),
         }
     return {
         'employee': public_employee,
@@ -515,7 +517,9 @@ def employee_state(employee, redacted=False, snapshot_allowed=None):
         'lastEvent': public_event,
         'openAlerts': public_alerts,
         'snapshot': public_snapshot,
-        'consent_given': has_consent(employee),
+        'consent_given': (
+            has_consent(employee) if consent_given is None else bool(consent_given)
+        ),
     }
 
 
