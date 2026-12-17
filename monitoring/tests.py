@@ -210,6 +210,10 @@ class RoleScopeTests(MonitoringTestBase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_monitoring_dashboard_url_names_do_not_collide(self):
+        self.assertEqual(reverse('monitoring_dashboard'), '/monitoring/')
+        self.assertEqual(reverse('api_monitoring_dashboard'), '/api/dashboard')
+
     def test_monitoring_page_is_visible_only_to_hr_and_networks(self):
         for user in (self.hr_user, self.network_user):
             client = Client()

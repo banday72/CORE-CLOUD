@@ -14,7 +14,7 @@ urlpatterns = [
     path('api/agents/register', api.agents_register, name='monitoring_agents_register'),
     path('api/events', api.events, name='monitoring_events'),
     path('api/auth/me', api.api_me, name='monitoring_auth_me'),
-    path('api/dashboard', api.api_dashboard, name='monitoring_dashboard'),
+    path('api/dashboard', api.api_dashboard, name='api_monitoring_dashboard'),
     path('api/employees', api.api_employees, name='monitoring_employees'),
     path('api/alerts', api.api_alerts, name='monitoring_alerts'),
     path(
