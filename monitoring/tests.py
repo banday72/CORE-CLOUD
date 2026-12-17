@@ -238,6 +238,53 @@ class RoleScopeTests(MonitoringTestBase):
         self.assertEqual(response.status_code, 302)
         self.assertIn(reverse('login'), response.url)
 
+    def test_hr_can_manage_consent_and_employee_config_reflects_it(self):
+        client = Client()
+        client.force_login(self.hr_user)
+        response = client.get('/monitoring/')
+        self.assertContains(response, 'id="cc-consent-card"')
+        self.assertContains(response, 'consentRows')
+
+        response = client.get('/api/dashboard')
+        self.assertEqual(response.status_code, 200, response.content)
+        item = next(
+            item for item in response.json()['employees']
+            if item['employee']['id'] == 'SUB001')
+        self.assertFalse(item['consent_given'])
+
+        response = client.post(
+            '/api/employees/SUB001/consent',
+            data=json.dumps({'consent_given': True}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+
+        employee_client = Client()
+        employee_client.force_login(self.subordinate.user)
+        response = employee_client.get('/api/monitoring/browser/config')
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertTrue(data['eligible'])
+        self.assertTrue(data['requires_employee_consent'])
+        self.assertIsNone(data['reason'])
+
+        response = client.post(
+            '/api/employees/SUB001/consent',
+            data=json.dumps({'consent_given': False}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        response = employee_client.get('/api/monitoring/browser/config')
+        self.assertFalse(response.json()['eligible'])
+        self.assertEqual(response.json()['reason'], 'consent_not_recorded')
+
+    def test_networks_do_not_see_consent_controls(self):
+        client = Client()
+        client.force_login(self.network_user)
+        response = client.get('/monitoring/')
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'id="cc-consent-card"')
+
     def test_snapshot_access_is_limited_to_hr_and_superuser(self):
         agent = Agent.objects.create(
             agent_id='snap-agent', employee=self.subordinate)
@@ -303,6 +350,18 @@ class BrowserMonitoringTests(MonitoringTestBase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertTrue(response.json()['eligible'])
         self.assertEqual(response.json()['policy']['idle_seconds'], 300)
+
+    def test_config_reports_consent_reason(self):
+        employee = self.employee('webreason', 'WEB006')
+        client = Client()
+        client.force_login(employee.user)
+        response = client.get('/api/monitoring/browser/config')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['reason'], 'consent_not_recorded')
+
+        MonitoringConsent.objects.create(employee=employee, consent_given=True)
+        response = client.get('/api/monitoring/browser/config')
+        self.assertIsNone(response.json()['reason'])
 
     def test_consent_session_and_event_flow(self):
         employee = self.employee('webflow', 'WEB002')

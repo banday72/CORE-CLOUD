@@ -128,14 +128,22 @@ def browser_preference(employee):
     return preference
 
 
+def browser_eligibility_reason(employee):
+    if employee is None:
+        return 'employee_profile_required'
+    if employee.status != 'active':
+        return 'employee_inactive'
+    if not employee.is_authorized:
+        return 'employee_unauthorized'
+    if employee.must_change_password:
+        return 'password_change_required'
+    if not has_consent(employee):
+        return 'consent_not_recorded'
+    return None
+
+
 def browser_eligible(employee):
-    return bool(
-        employee is not None
-        and employee.status == 'active'
-        and employee.is_authorized
-        and not employee.must_change_password
-        and has_consent(employee)
-    )
+    return browser_eligibility_reason(employee) is None
 
 
 def browser_agent_id(employee):
@@ -507,6 +515,7 @@ def employee_state(employee, redacted=False, snapshot_allowed=None):
         'lastEvent': public_event,
         'openAlerts': public_alerts,
         'snapshot': public_snapshot,
+        'consent_given': has_consent(employee),
     }
 
 

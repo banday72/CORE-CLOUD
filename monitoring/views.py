@@ -14,4 +14,5 @@ def monitoring_dashboard(request):
         return redirect('dashboard')
     return render(request, 'monitoring/dashboard.html', {
         'can_respond_monitoring': 'respond_monitoring' in perms,
+        'can_manage_monitoring_consent': 'manage_monitoring_consent' in perms,
     })

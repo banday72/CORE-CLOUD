@@ -30,6 +30,33 @@
     </div>
 </div>
 
+{% if can_manage_monitoring_consent %}
+<div class="card mb-3" id="cc-consent-card">
+    <div class="card-header">
+        <strong>Monitoring Consent</strong>
+        <div class="small text-muted">Grant consent before browser monitoring can start for an employee.</div>
+    </div>
+    <div class="card-body">
+        <div id="cc-consent-error" class="alert alert-danger d-none py-2"></div>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <thead>
+                    <tr>
+                        <th>Employee</th>
+                        <th>Department</th>
+                        <th>Consent</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody id="consentRows">
+                    <tr><td colspan="4" class="text-muted">Loading...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 <div class="card">
     <div class="card-header d-flex justify-content-between align-items-center gap-2">
         <div>
@@ -81,6 +108,7 @@ const updatedEl = document.getElementById('monUpdated');
 const errorEl = document.getElementById('monError');
 const alertFilterEl = document.getElementById('alertFilter');
 const canRespond = {{ can_respond_monitoring|yesno:"true,false" }};
+const canManageConsent = {{ can_manage_monitoring_consent|yesno:"true,false" }};
 
 function esc(value) {
     return String(value ?? '')
@@ -149,8 +177,84 @@ function clearError() {
     errorEl.textContent = '';
 }
 
+function csrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    if (meta && meta.content) return meta.content;
+    const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+}
+
+function showConsentError(message) {
+    const el = document.getElementById('cc-consent-error');
+    if (!el) return;
+    el.textContent = message;
+    el.classList.remove('d-none');
+}
+
+function clearConsentError() {
+    const el = document.getElementById('cc-consent-error');
+    if (!el) return;
+    el.textContent = '';
+    el.classList.add('d-none');
+}
+
+async function setConsent(employeeId, value, button) {
+    button.disabled = true;
+    try {
+        const response = await fetch(`/api/employees/${encodeURIComponent(employeeId)}/consent`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRFToken': csrfToken(),
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({consent_given: value})
+        });
+        const data = await response.json();
+        if (!response.ok || data.ok === false) {
+            throw new Error(data.error || data.message || 'Consent update failed');
+        }
+        await loadMonitoring();
+    } catch (error) {
+        button.disabled = false;
+        showConsentError(error.message || 'Could not update consent.');
+    }
+}
+
+function renderConsent(items) {
+    if (!canManageConsent) return;
+    const rows = document.getElementById('consentRows');
+    if (!rows) return;
+    rows.innerHTML = '';
+    if (!items.length) {
+        rows.innerHTML = '<tr><td colspan="4" class="text-muted">No employees in scope.</td></tr>';
+        return;
+    }
+    for (const item of items) {
+        const employee = item.employee || {};
+        const granted = !!item.consent_given;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>
+                <div class="fw-semibold">${esc(employee.name || employee.id || '-')}</div>
+                <div class="small text-muted">${esc(employee.id || '')}</div>
+            </td>
+            <td>${esc(employee.department || '-')}</td>
+            <td><span class="badge bg-${granted ? 'success' : 'secondary'}">${granted ? 'Granted' : 'Not granted'}</span></td>
+            <td>${employee.id ? `<button class="btn btn-sm btn-outline-${granted ? 'danger' : 'primary'}" data-consent="${esc(employee.id)}" data-value="${granted ? 'false' : 'true'}">${granted ? 'Revoke' : 'Grant'}</button>` : '-'}</td>`;
+        rows.appendChild(tr);
+    }
+    rows.querySelectorAll('[data-consent]').forEach((button) => {
+        button.addEventListener('click', () => {
+            setConsent(button.dataset.consent, button.dataset.value === 'true', button);
+        });
+    });
+}
+
 async function loadMonitoring() {
     clearError();
+    clearConsentError();
     const status = alertFilterEl.value;
     const [dashboardRes, alertsRes] = await Promise.all([
         fetch('/api/dashboard', {headers: {'X-Requested-With': 'XMLHttpRequest'}}),
@@ -168,6 +272,7 @@ async function loadMonitoring() {
         if (!alertByEmployee.has(alert.employee_id)) alertByEmployee.set(alert.employee_id, alert);
     }
     const items = dashboard.employees || [];
+    renderConsent(items);
     countEl.textContent = items.length;
     alertsEl.textContent = alerts.length;
     updatedEl.textContent = fmtTime(dashboard.server_time);

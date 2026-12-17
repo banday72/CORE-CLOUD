@@ -105,7 +105,8 @@ def browser_config(request):
     if employee is None:
         return _error('employee_profile_required', 403)
     preference = svc.browser_preference(employee)
-    eligible = svc.browser_eligible(employee)
+    reason = svc.browser_eligibility_reason(employee)
+    eligible = reason is None
     enabled = bool(
         preference.monitoring_enabled
         and preference.withdrawn_at is None
@@ -117,7 +118,7 @@ def browser_config(request):
             'name': employee.full_name,
         },
         'eligible': eligible,
-        'reason': None if eligible else 'monitoring_not_available',
+        'reason': reason,
         'monitoring_enabled': enabled,
         'camera_enabled': bool(enabled and preference.camera_enabled),
         'requires_employee_consent': not bool(

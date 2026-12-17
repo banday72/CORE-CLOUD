@@ -165,7 +165,8 @@
                 + '<button type="button" id="cc-mon-camera" class="btn btn-sm btn-outline-primary d-none">Enable camera</button>'
                 + '<button type="button" id="cc-mon-pause" class="btn btn-sm btn-outline-warning d-none">Pause</button>'
                 + '<button type="button" id="cc-mon-withdraw" class="btn btn-sm btn-outline-danger d-none">Stop monitoring</button>'
-                + '</div>';
+                + '</div>'
+                + '<div id="cc-mon-reason" class="small text-muted mt-1 d-none"></div>';
         }
         return panel;
     }
@@ -175,6 +176,30 @@
         if (!el) return;
         el.textContent = text;
         el.className = 'badge bg-' + (kind || 'secondary');
+    }
+
+    function reasonLabel(reason) {
+        var labels = {
+            consent_not_recorded: 'HR monitoring consent is not granted yet.',
+            employee_inactive: 'Employee account is inactive.',
+            employee_unauthorized: 'Employee is not authorized for monitoring.',
+            password_change_required: 'Password change is required before monitoring.',
+            employee_profile_required: 'No employee profile is linked to this account.',
+            monitoring_not_available: 'Monitoring is not available.'
+        };
+        return labels[reason] || (reason ? String(reason).replaceAll('_', ' ') : '');
+    }
+
+    function setReason(reason) {
+        var el = document.getElementById('cc-mon-reason');
+        if (!el) return;
+        if (!reason) {
+            el.textContent = '';
+            el.classList.add('d-none');
+            return;
+        }
+        el.textContent = reasonLabel(reason);
+        el.classList.remove('d-none');
     }
 
     function show(id, visible) {
@@ -570,8 +595,10 @@
         }
         if (!state.config.eligible) {
             setStatus('Not authorized', 'secondary');
+            setReason(state.config.reason);
             return;
         }
+        setReason(null);
         if (state.config.requires_employee_consent || !state.config.monitoring_enabled) {
             setStatus('Consent required', 'warning');
             show('cc-mon-accept', true);
