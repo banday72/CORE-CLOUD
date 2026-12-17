@@ -17,6 +17,7 @@ from .models import (
     AgentToken,
     Alert,
     BrowserMonitoringPreference,
+    FaceSnapshotRequest,
     MonitoringConsent,
     StatusEvent,
 )
@@ -26,6 +27,8 @@ VIEW_MONITORING_TEAM = 'view_monitoring_team'
 VIEW_MONITORING_OPERATIONS = 'view_monitoring_operations'
 RESPOND_MONITORING = 'respond_monitoring'
 MANAGE_MONITORING_CONSENT = 'manage_monitoring_consent'
+
+FACE_SNAPSHOT_TTL_SECONDS = 120
 
 OPERATIONAL_ALERT_TYPES = {
     'camera_unavailable',
@@ -658,6 +661,52 @@ def visible_events(user):
     events = StatusEvent.objects.select_related('employee').filter(
         employee__in=queryset.values('pk'))
     return events.order_by('-observed_at')
+
+
+def face_snapshot_cutoff():
+    return timezone.now() - timedelta(seconds=FACE_SNAPSHOT_TTL_SECONDS)
+
+
+def expire_face_snapshot_requests():
+    FaceSnapshotRequest.objects.filter(
+        status__in=['pending', 'in_progress'],
+        created_at__lt=face_snapshot_cutoff(),
+    ).update(
+        status='expired',
+        failure_reason='request_expired',
+        completed_at=timezone.now(),
+    )
+
+
+def claim_face_snapshot_request(employee):
+    expire_face_snapshot_requests()
+    request = FaceSnapshotRequest.objects.filter(
+        employee=employee,
+        status='pending',
+        created_at__gte=face_snapshot_cutoff(),
+    ).order_by('created_at').first()
+    if request is None:
+        return None
+    request.status = 'in_progress'
+    request.save(update_fields=['status'])
+    return request
+
+
+def serialize_face_snapshot_request(request, include_image=False):
+    data = {
+        'id': str(request.pk),
+        'employee_id': request.employee.employee_id,
+        'status': request.status,
+        'failure_reason': request.failure_reason,
+        'page_url': request.page_url,
+        'page_title': request.page_title,
+        'face_detected': request.face_detected,
+        'created_at': iso(request.created_at),
+        'completed_at': iso(request.completed_at),
+    }
+    if include_image:
+        data['image_jpg_base64'] = request.image_jpg_base64
+    return data
 
 
 def role_for_user(user):

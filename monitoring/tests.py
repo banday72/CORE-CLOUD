@@ -18,6 +18,7 @@ from monitoring.models import (
     AgentToken,
     Alert,
     BrowserMonitoringPreference,
+    FaceSnapshotRequest,
     MonitoringConsent,
     StatusEvent,
 )
@@ -300,6 +301,7 @@ class RoleScopeTests(MonitoringTestBase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('no-store', response['Cache-Control'])
         self.assertContains(response, 'id="monitoringRows"')
+        self.assertContains(response, 'const canFaceSnapshot = true;')
         self.assertNotContains(response, 'id="consentTab"')
         self.assertNotContains(response, 'id="cc-consent-card"')
         self.assertNotContains(response, '/api/monitoring/consent')
@@ -322,6 +324,7 @@ class RoleScopeTests(MonitoringTestBase):
         self.assertIn('no-store', response['Cache-Control'])
         self.assertNotContains(response, 'id="consentTab"')
         self.assertNotContains(response, 'id="cc-consent-card"')
+        self.assertNotContains(response, 'const canFaceSnapshot = true;')
 
     def test_snapshot_access_is_limited_to_hr_and_superuser(self):
         agent = Agent.objects.create(
@@ -370,6 +373,76 @@ class RoleScopeTests(MonitoringTestBase):
         client.force_login(superuser)
         response = client.get('/api/snapshots/SUB001')
         self.assertEqual(response.status_code, 200, response.content)
+
+    def test_face_snapshot_request_flow(self):
+        employee_client = Client()
+        employee_client.force_login(self.subordinate.user)
+        session = employee_client.post('/api/monitoring/browser/session')
+        self.assertEqual(session.status_code, 200, session.content)
+        token = session.json()['token']
+
+        hr_client = Client()
+        hr_client.force_login(self.hr_user)
+        response = hr_client.post(
+            '/api/monitoring/browser/face-snapshot-request',
+            data=json.dumps({'employee_id': 'SUB001'}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        request_id = response.json()['request']['id']
+        self.assertTrue(AuditLog.objects.filter(
+            action='face_snap', object_id='SUB001').exists())
+
+        pending = Client().get(
+            '/api/monitoring/browser/face-snapshot-pending',
+            HTTP_AUTHORIZATION=f'Bearer {token}',
+        )
+        self.assertEqual(pending.status_code, 200, pending.content)
+        self.assertEqual(pending.json()['request']['id'], request_id)
+
+        upload = self.post_json('/api/monitoring/browser/face-snapshot', {
+            'request_id': request_id,
+            'image_jpg_base64': 'aGVsbG8=',
+            'page_url': 'https://corecloud.vercel.app/dashboard/',
+            'page_title': 'Dashboard',
+            'face_detected': True,
+        }, token=token)
+        self.assertEqual(upload.status_code, 200, upload.content)
+        self.assertEqual(upload.json()['request']['status'], 'completed')
+
+        result = hr_client.get(
+            f'/api/monitoring/browser/face-snapshot-request/{request_id}')
+        self.assertEqual(result.status_code, 200, result.content)
+        data = result.json()['request']
+        self.assertEqual(data['image_jpg_base64'], 'aGVsbG8=')
+        self.assertEqual(data['page_title'], 'Dashboard')
+        self.assertTrue(data['face_detected'])
+
+        manager_client = Client()
+        manager_client.force_login(self.manager_user)
+        denied = manager_client.post(
+            '/api/monitoring/browser/face-snapshot-request',
+            data=json.dumps({'employee_id': 'SUB001'}),
+            content_type='application/json',
+        )
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(denied.json()['error'], 'snapshot_forbidden')
+
+    def test_face_snapshot_failure_records_reason(self):
+        employee_client = Client()
+        employee_client.force_login(self.subordinate.user)
+        token = employee_client.post(
+            '/api/monitoring/browser/session').json()['token']
+        snapshot_request = FaceSnapshotRequest.objects.create(
+            employee=self.subordinate, status='in_progress')
+        upload = self.post_json('/api/monitoring/browser/face-snapshot', {
+            'request_id': str(snapshot_request.pk),
+            'error': 'camera_permission_denied',
+        }, token=token)
+        self.assertEqual(upload.status_code, 200, upload.content)
+        snapshot_request.refresh_from_db()
+        self.assertEqual(snapshot_request.status, 'failed')
+        self.assertEqual(snapshot_request.failure_reason, 'camera_permission_denied')
 
 
 class BrowserMonitoringTests(MonitoringTestBase):

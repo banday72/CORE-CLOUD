@@ -154,3 +154,28 @@ class BrowserMonitoringPreference(models.Model):
 
     def __str__(self):
         return f'{self.employee.employee_id}:browser:{self.monitoring_enabled}'
+
+
+class FaceSnapshotRequest(models.Model):
+    employee = models.ForeignKey(
+        Employee, on_delete=models.CASCADE,
+        related_name='face_snapshot_requests')
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='face_snapshot_requests')
+    status = models.CharField(max_length=20, default='pending', db_index=True)
+    failure_reason = models.CharField(max_length=120, blank=True)
+    image_jpg_base64 = models.TextField(blank=True)
+    page_url = models.CharField(max_length=500, blank=True)
+    page_title = models.CharField(max_length=255, blank=True)
+    face_detected = models.BooleanField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['employee', 'status', 'created_at']),
+        ]
+
+    def __str__(self):
+        return f'{self.employee.employee_id}:face:{self.status}'

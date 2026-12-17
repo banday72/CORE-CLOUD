@@ -56,12 +56,13 @@
                         <th>Status</th>
                         <th>Last Seen</th>
                         <th>Camera</th>
+                        <th>Face Snap</th>
                         <th>Open Alerts</th>
                         <th>Action</th>
                     </tr>
                 </thead>
                 <tbody id="monitoringRows">
-                    <tr><td colspan="6" class="text-muted">Loading...</td></tr>
+                    <tr><td colspan="7" class="text-muted">Loading...</td></tr>
                 </tbody>
             </table>
         </div>
@@ -81,6 +82,8 @@ const updatedEl = document.getElementById('monUpdated');
 const errorEl = document.getElementById('monError');
 const alertFilterEl = document.getElementById('alertFilter');
 const canRespond = {{ can_respond_monitoring|yesno:"true,false" }};
+const canFaceSnapshot = {{ can_view_face_snapshot|yesno:"true,false" }};
+const faceStateByEmployee = new Map();
 
 function esc(value) {
     return String(value ?? '')
@@ -122,6 +125,73 @@ function humanStatus(status) {
         camera_unavailable: 'Camera Unavailable'
     };
     return map[status] || (status ? status.replaceAll('_', ' ') : 'Unknown');
+}
+
+function faceCellHtml(employeeId) {
+    if (!canFaceSnapshot) return '-';
+    const current = faceStateByEmployee.get(employeeId);
+    if (!current) {
+        return `<button type="button" class="btn btn-sm btn-outline-primary" data-face="${esc(employeeId)}">Snap</button>`;
+    }
+    if (current.status === 'completed' && current.image_jpg_base64) {
+        return `<img src="data:image/jpeg;base64,${esc(current.image_jpg_base64)}" class="img-thumbnail p-0" style="width:64px;height:64px;object-fit:cover" alt="Face snapshot" title="${esc(fmtTime(current.completed_at))}">`;
+    }
+    if (current.status === 'pending' || current.status === 'in_progress') {
+        return '<span class="small text-muted">Waiting...</span>';
+    }
+    const reason = current.failure_reason || current.status || 'Unavailable';
+    return `<button type="button" class="btn btn-sm btn-outline-primary" data-face="${esc(employeeId)}">Retry</button><div class="small text-danger">${esc(reason.replaceAll('_', ' '))}</div>`;
+}
+
+async function pollFaceSnapshot(employeeId, requestId, button) {
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const response = await fetch(`/api/monitoring/browser/face-snapshot-request/${encodeURIComponent(requestId)}`, {
+            headers: {'X-Requested-With': 'XMLHttpRequest'},
+            cache: 'no-store'
+        });
+        if (!response.ok) throw new Error('Snapshot status failed');
+        const data = await response.json();
+        faceStateByEmployee.set(employeeId, data.request);
+        if (['completed', 'failed', 'expired'].includes(data.request.status)) {
+            await loadMonitoring();
+            return;
+        }
+        button.textContent = 'Waiting...';
+    }
+    faceStateByEmployee.set(employeeId, {
+        status: 'failed',
+        failure_reason: 'capture_timeout'
+    });
+    await loadMonitoring();
+}
+
+async function requestFaceSnapshot(employeeId, button) {
+    button.disabled = true;
+    button.textContent = 'Requesting...';
+    try {
+        const response = await fetch('/api/monitoring/browser/face-snapshot-request', {
+            method: 'POST',
+            cache: 'no-store',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            body: JSON.stringify({employee_id: employeeId})
+        });
+        if (!response.ok) throw new Error('Snapshot request failed');
+        const data = await response.json();
+        faceStateByEmployee.set(employeeId, data.request);
+        button.textContent = 'Waiting...';
+        await pollFaceSnapshot(employeeId, data.request.id, button);
+    } catch (error) {
+        faceStateByEmployee.set(employeeId, {
+            status: 'failed',
+            failure_reason: 'request_failed'
+        });
+        await loadMonitoring();
+        showError('Could not request face snapshot.');
+    }
 }
 
 async function ackAlert(id, button) {
@@ -201,12 +271,18 @@ async function loadMonitoring() {
                 <td><span class="badge bg-${badge(event.status)}">${esc(humanStatus(event.status))}</span></td>
                 <td>${esc(fmtTime(event.observed_at || item.agent?.last_seen_at))}</td>
                 <td>${item.agent?.camera_available ? 'Yes' : 'No'}</td>
+                <td>${faceCellHtml(employee.id)}</td>
                 <td>${alert ? `<span class="text-danger fw-semibold">${esc(alert.type.replaceAll('_', ' '))}</span>` : '<span class="text-muted">None</span>'}</td>
                 <td>${action}</td>`;
             rowsEl.appendChild(tr);
         }
         rowsEl.querySelectorAll('[data-ack]').forEach((button) => {
             button.addEventListener('click', () => ackAlert(button.dataset.ack, button));
+        });
+        rowsEl.querySelectorAll('[data-face]').forEach((button) => {
+            button.addEventListener('click', () => {
+                requestFaceSnapshot(button.dataset.face, button).catch(() => showError('Could not capture face snapshot.'));
+            });
         });
     } finally {
         loadingMonitoring = false;

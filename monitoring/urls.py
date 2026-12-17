@@ -25,6 +25,26 @@ urlpatterns = [
         api.browser_session,
         name='monitoring_browser_session',
     ),
+    path(
+        'api/monitoring/browser/face-snapshot-request',
+        api.face_snapshot_request,
+        name='monitoring_face_snapshot_request',
+    ),
+    path(
+        'api/monitoring/browser/face-snapshot-request/<int:pk>',
+        api.face_snapshot_result,
+        name='monitoring_face_snapshot_result',
+    ),
+    path(
+        'api/monitoring/browser/face-snapshot-pending',
+        api.browser_face_snapshot_request,
+        name='monitoring_face_snapshot_pending',
+    ),
+    path(
+        'api/monitoring/browser/face-snapshot',
+        api.browser_face_snapshot_upload,
+        name='monitoring_face_snapshot_upload',
+    ),
     path('api/agent/login', api.agent_login, name='monitoring_agent_login'),
     path('api/agents/register', api.agents_register, name='monitoring_agents_register'),
     path('api/events', api.events, name='monitoring_events'),

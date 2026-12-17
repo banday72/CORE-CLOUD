@@ -14,7 +14,14 @@ from employees.audit import log_audit
 from employees.models import Employee
 
 from . import services as svc
-from .models import Agent, AgentSnapshot, Alert, MonitoringConsent, StatusEvent
+from .models import (
+    Agent,
+    AgentSnapshot,
+    Alert,
+    FaceSnapshotRequest,
+    MonitoringConsent,
+    StatusEvent,
+)
 from .services import (
     MANAGE_MONITORING_CONSENT,
     RESPOND_MONITORING,
@@ -214,6 +221,128 @@ def browser_session(request):
         'employee_id': employee.employee_id,
         'policy': svc.browser_policy(preference),
         'server_time': svc.iso(timezone.now()),
+    })
+
+
+@never_cache
+@csrf_exempt
+@require_POST
+@json_login_required
+@permission_required(VIEW_MONITORING, VIEW_MONITORING_TEAM)
+def face_snapshot_request(request):
+    if not svc.can_view_snapshot(request.user):
+        return _error('snapshot_forbidden', 403)
+    data = _body(request)
+    if data is None:
+        return _error('invalid_json', 400)
+    employee = Employee.objects.filter(
+        employee_id=str(data.get('employee_id') or '').strip()).first()
+    if employee is None:
+        return _error('employee_not_found', 404)
+    if not svc.can_view_employee(request.user, employee):
+        return _error('forbidden', 403)
+    svc.expire_face_snapshot_requests()
+    existing = FaceSnapshotRequest.objects.filter(
+        employee=employee,
+        status__in=['pending', 'in_progress'],
+        created_at__gte=svc.face_snapshot_cutoff(),
+    ).order_by('-created_at').first()
+    if existing is not None:
+        return JsonResponse({
+            'ok': True,
+            'request': svc.serialize_face_snapshot_request(existing),
+        })
+    snapshot_request = FaceSnapshotRequest.objects.create(
+        employee=employee, requested_by=request.user)
+    log_audit(
+        user=request.user,
+        action='face_snap',
+        model_name='Employee',
+        object_id=employee.employee_id,
+        description='Face snapshot requested',
+        request=request,
+        category='monitoring',
+        outcome='success',
+    )
+    return JsonResponse({
+        'ok': True,
+        'request': svc.serialize_face_snapshot_request(snapshot_request),
+    }, status=201)
+
+
+@never_cache
+@csrf_exempt
+@require_GET
+@agent_required
+def browser_face_snapshot_request(request):
+    snapshot_request = svc.claim_face_snapshot_request(request.monitoring_employee)
+    if snapshot_request is None:
+        return JsonResponse({'ok': True, 'request': None})
+    return JsonResponse({
+        'ok': True,
+        'request': svc.serialize_face_snapshot_request(snapshot_request),
+    })
+
+
+@csrf_exempt
+@require_POST
+@agent_required
+def browser_face_snapshot_upload(request):
+    data = _body(request)
+    if data is None:
+        return _error('invalid_json', 400)
+    snapshot_request = FaceSnapshotRequest.objects.filter(
+        pk=data.get('request_id'),
+        employee=request.monitoring_employee,
+        status='in_progress',
+        created_at__gte=svc.face_snapshot_cutoff(),
+    ).first()
+    if snapshot_request is None:
+        return _error('snapshot_request_not_found', 404)
+    limit = int(getattr(settings, 'MONITORING_SNAPSHOT_MAX_BYTES', 300000))
+    image = data.get('image_jpg_base64')
+    error = str(data.get('error') or '').strip()[:120]
+    if not error:
+        if not isinstance(image, str) or not image:
+            error = 'image_missing'
+        elif len(image) > limit:
+            error = 'snapshot_too_large'
+    snapshot_request.failure_reason = '' if not error else error
+    snapshot_request.status = 'failed' if error else 'completed'
+    snapshot_request.image_jpg_base64 = '' if error else image
+    snapshot_request.page_url = str(data.get('page_url') or '')[:500]
+    snapshot_request.page_title = str(data.get('page_title') or '')[:255]
+    face_detected = data.get('face_detected')
+    snapshot_request.face_detected = (
+        face_detected if isinstance(face_detected, bool) else None)
+    snapshot_request.completed_at = timezone.now()
+    snapshot_request.save()
+    return JsonResponse({
+        'ok': True,
+        'request': svc.serialize_face_snapshot_request(snapshot_request),
+    })
+
+
+@never_cache
+@csrf_exempt
+@require_GET
+@json_login_required
+@permission_required(VIEW_MONITORING, VIEW_MONITORING_TEAM)
+def face_snapshot_result(request, pk):
+    if not svc.can_view_snapshot(request.user):
+        return _error('snapshot_forbidden', 403)
+    svc.expire_face_snapshot_requests()
+    snapshot_request = FaceSnapshotRequest.objects.filter(pk=pk).select_related(
+        'employee').first()
+    if snapshot_request is None:
+        return _error('snapshot_request_not_found', 404)
+    if not svc.can_view_employee(request.user, snapshot_request.employee):
+        return _error('forbidden', 403)
+    snapshot_request.refresh_from_db()
+    return JsonResponse({
+        'ok': True,
+        'request': svc.serialize_face_snapshot_request(
+            snapshot_request, include_image=True),
     })
 
 

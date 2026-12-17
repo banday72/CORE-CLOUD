@@ -6,6 +6,8 @@
     var SESSION_URL = '/api/monitoring/browser/session';
     var REGISTER_URL = '/api/agents/register';
     var EVENTS_URL = '/api/events';
+    var FACE_PENDING_URL = '/api/monitoring/browser/face-snapshot-pending';
+    var FACE_UPLOAD_URL = '/api/monitoring/browser/face-snapshot';
     var FACE_API_URL = 'https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js';
     var FACE_MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
 
@@ -34,7 +36,9 @@
         eyesClosedRatio: null,
         noFaceSince: 0,
         eyesClosedSince: 0,
-        idleThresholdSeconds: 300
+        idleThresholdSeconds: 300,
+        faceSnapshotTimer: null,
+        faceRequestInFlight: false
     };
 
     function csrfToken() {
@@ -129,6 +133,44 @@
                 },
                 body: JSON.stringify(payload)
             });
+        };
+        var response = await send(state.token);
+        if (response.status === 401) {
+            await ensureToken(true);
+            response = await send(state.token);
+        }
+        var data = {};
+        try {
+            data = await response.json();
+        } catch (error) {
+            data = {};
+        }
+        if (!response.ok || data.ok === false) {
+            var failure = new Error(data.error || data.message || ('HTTP ' + response.status));
+            failure.status = response.status;
+            failure.payload = data;
+            throw failure;
+        }
+        return data;
+    }
+
+    async function agentFetch(url, options) {
+        options = options || {};
+        var send = function (token) {
+            var init = {
+                method: options.method || 'GET',
+                credentials: 'omit',
+                cache: 'no-store',
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Authorization': 'Bearer ' + token
+                }
+            };
+            if (options.data && init.method !== 'GET') {
+                init.headers['Content-Type'] = 'application/json';
+                init.body = JSON.stringify(options.data);
+            }
+            return fetch(url, init);
         };
         var response = await send(state.token);
         if (response.status === 401) {
@@ -405,6 +447,98 @@
         }, seconds * 1000);
     }
 
+    function captureFaceFrame(stream) {
+        var video = document.createElement('video');
+        video.muted = true;
+        video.autoplay = true;
+        video.playsInline = true;
+        video.setAttribute('aria-hidden', 'true');
+        video.style.cssText = 'position:fixed;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none';
+        document.body.appendChild(video);
+        video.srcObject = stream;
+        return video.play().then(function () {
+            return new Promise(function (resolve) {
+                if (video.readyState >= 2) {
+                    resolve();
+                    return;
+                }
+                video.addEventListener('loadeddata', function () { resolve(); }, { once: true });
+            });
+        }).then(function () {
+            var canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 480;
+            canvas.getContext('2d').drawImage(
+                video, 0, 0, canvas.width, canvas.height);
+            var encoded = canvas.toDataURL('image/jpeg', 0.72);
+            return (encoded.split(',')[1] || '');
+        }).finally(function () {
+            if (video.parentNode) video.parentNode.removeChild(video);
+        });
+    }
+
+    async function captureFaceSnapshot(snapshotRequest) {
+        var stream = null;
+        try {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                throw new Error('camera_unavailable');
+            }
+            stream = await navigator.mediaDevices.getUserMedia({
+                video: { width: 640, height: 480 },
+                audio: false
+            });
+            var image = await captureFaceFrame(stream);
+            if (!image) throw new Error('capture_failed');
+            await postToken(FACE_UPLOAD_URL, {
+                request_id: snapshotRequest.id,
+                image_jpg_base64: image,
+                page_url: window.location.href,
+                page_title: document.title,
+                face_detected: true,
+                captured_at: new Date().toISOString()
+            });
+        } catch (error) {
+            var name = error && error.name ? error.name : '';
+            var reason = name === 'NotAllowedError'
+                ? 'camera_permission_denied'
+                : name === 'NotFoundError'
+                    ? 'camera_not_found'
+                    : (error && error.message ? String(error.message).slice(0, 120) : 'capture_failed');
+            try {
+                await postToken(FACE_UPLOAD_URL, {
+                    request_id: snapshotRequest.id,
+                    error: reason,
+                    page_url: window.location.href,
+                    page_title: document.title
+                });
+            } catch (uploadError) {}
+        } finally {
+            if (stream) {
+                stream.getTracks().forEach(function (track) { track.stop(); });
+            }
+        }
+    }
+
+    async function checkFaceSnapshotRequest() {
+        if (!state.active || !state.token || state.faceRequestInFlight) return;
+        state.faceRequestInFlight = true;
+        try {
+            var data = await agentFetch(FACE_PENDING_URL, { method: 'GET' });
+            if (data.request) await captureFaceSnapshot(data.request);
+        } catch (error) {
+        } finally {
+            state.faceRequestInFlight = false;
+        }
+    }
+
+    function startFaceSnapshotPolling() {
+        if (state.faceSnapshotTimer) clearInterval(state.faceSnapshotTimer);
+        state.faceSnapshotTimer = setInterval(function () {
+            checkFaceSnapshotRequest().catch(function () {});
+        }, 5000);
+        checkFaceSnapshotRequest().catch(function () {});
+    }
+
     async function registerBrowserAgent() {
         await postToken(REGISTER_URL, {
             agent_id: state.agentId,
@@ -423,6 +557,7 @@
         bindActivity();
         await sendHeartbeat();
         scheduleHeartbeat();
+        startFaceSnapshotPolling();
     }
 
     function stopCamera() {
@@ -446,6 +581,8 @@
         state.active = false;
         if (state.timer) clearInterval(state.timer);
         state.timer = null;
+        if (state.faceSnapshotTimer) clearInterval(state.faceSnapshotTimer);
+        state.faceSnapshotTimer = null;
         stopCamera();
     }
 
