@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from employees.audit import log_audit
 from employees.models import AuditLog, Department, Employee
+from monitoring import services as svc
 from monitoring.models import (
     Agent,
     AgentSnapshot,
@@ -126,14 +127,14 @@ class AgentFlowTests(MonitoringTestBase):
         self.assertTrue(Alert.objects.filter(
             employee=employee, type='camera_unavailable', status='open').exists())
 
-    def test_agent_login_requires_consent(self):
+    def test_agent_login_works_without_consent(self):
         self.employee('noconsent', 'EMP002')
         response = self.post_json('/api/agent/login', {
             'username': 'noconsent',
             'password': 'Passw0rd!',
         })
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(response.json()['error'], 'consent_not_recorded')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()['token'])
 
 
 class RoleScopeTests(MonitoringTestBase):
@@ -292,51 +293,26 @@ class RoleScopeTests(MonitoringTestBase):
         response = client.get('/api/monitoring/consent')
         self.assertEqual(response.status_code, 403)
 
-    def test_hr_can_manage_consent_and_employee_config_reflects_it(self):
+    def test_monitoring_page_has_no_consent_controls(self):
         client = Client()
         client.force_login(self.hr_user)
         response = client.get('/monitoring/')
-        self.assertContains(response, 'id="liveMonitoringTab"')
-        self.assertContains(response, 'id="consentTab"')
-        self.assertContains(response, 'id="cc-consent-card"')
-        self.assertContains(response, 'consentRows')
-        self.assertContains(response, "fetch('/api/monitoring/consent'")
-        self.assertContains(response, 'if (!consentLoaded)')
-
-        response = client.get('/api/dashboard')
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertIn('alerts', response.json())
-        item = next(
-            item for item in response.json()['employees']
-            if item['employee']['id'] == 'SUB001')
-        self.assertFalse(item['consent_given'])
-
-        response = client.post(
-            '/api/employees/SUB001/consent',
-            data=json.dumps({'consent_given': True}),
-            content_type='application/json',
-        )
-        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('no-store', response['Cache-Control'])
+        self.assertContains(response, 'id="monitoringRows"')
+        self.assertNotContains(response, 'id="consentTab"')
+        self.assertNotContains(response, 'id="cc-consent-card"')
+        self.assertNotContains(response, '/api/monitoring/consent')
 
         employee_client = Client()
         employee_client.force_login(self.subordinate.user)
         response = employee_client.get('/api/monitoring/browser/config')
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertIn('no-store', response['Cache-Control'])
         data = response.json()
         self.assertTrue(data['eligible'])
-        self.assertTrue(data['requires_employee_consent'])
+        self.assertTrue(data['monitoring_enabled'])
+        self.assertFalse(data['requires_employee_consent'])
         self.assertIsNone(data['reason'])
-
-        response = client.post(
-            '/api/employees/SUB001/consent',
-            data=json.dumps({'consent_given': False}),
-            content_type='application/json',
-        )
-        self.assertEqual(response.status_code, 200, response.content)
-        response = employee_client.get('/api/monitoring/browser/config')
-        self.assertFalse(response.json()['eligible'])
-        self.assertEqual(response.json()['reason'], 'consent_not_recorded')
 
     def test_networks_do_not_see_consent_controls(self):
         client = Client()
@@ -397,7 +373,7 @@ class RoleScopeTests(MonitoringTestBase):
 
 
 class BrowserMonitoringTests(MonitoringTestBase):
-    def test_config_requires_employee_link_and_hr_consent(self):
+    def test_config_auto_enables_for_linked_employee(self):
         user = User.objects.create_superuser(
             'nolink', 'nolink@example.com', 'Passw0rd!')
         client = Client()
@@ -411,26 +387,34 @@ class BrowserMonitoringTests(MonitoringTestBase):
         client.force_login(employee.user)
         response = client.get('/api/monitoring/browser/config')
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertFalse(response.json()['eligible'])
-        self.assertTrue(response.json()['requires_employee_consent'])
+        data = response.json()
+        self.assertTrue(data['eligible'])
+        self.assertTrue(data['monitoring_enabled'])
+        self.assertFalse(data['requires_employee_consent'])
+        self.assertIsNone(data['reason'])
+        self.assertEqual(data['policy']['idle_seconds'], 300)
+        preference = BrowserMonitoringPreference.objects.get(employee=employee)
+        self.assertTrue(preference.monitoring_enabled)
+        self.assertIsNotNone(preference.accepted_at)
 
-        MonitoringConsent.objects.create(employee=employee, consent_given=True)
-        response = client.get('/api/monitoring/browser/config')
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertTrue(response.json()['eligible'])
-        self.assertEqual(response.json()['policy']['idle_seconds'], 300)
+    def test_config_reports_eligibility_reasons(self):
+        employee = self.employee(
+            'webreason', 'WEB006', status='inactive')
+        self.assertEqual(
+            svc.browser_eligibility_reason(employee), 'employee_inactive')
 
-    def test_config_reports_consent_reason(self):
-        employee = self.employee('webreason', 'WEB006')
-        client = Client()
-        client.force_login(employee.user)
-        response = client.get('/api/monitoring/browser/config')
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(response.json()['reason'], 'consent_not_recorded')
+        employee.status = 'active'
+        employee.is_authorized = False
+        employee.save(update_fields=['status', 'is_authorized'])
+        self.assertEqual(
+            svc.browser_eligibility_reason(employee), 'employee_unauthorized')
 
-        MonitoringConsent.objects.create(employee=employee, consent_given=True)
-        response = client.get('/api/monitoring/browser/config')
-        self.assertIsNone(response.json()['reason'])
+        employee.is_authorized = True
+        employee.must_change_password = True
+        employee.save(update_fields=['is_authorized', 'must_change_password'])
+        self.assertEqual(
+            svc.browser_eligibility_reason(employee),
+            'password_change_required')
 
     def test_consent_session_and_event_flow(self):
         employee = self.employee('webflow', 'WEB002')
@@ -497,15 +481,16 @@ class BrowserMonitoringTests(MonitoringTestBase):
         self.assertFalse(Alert.objects.filter(
             employee=employee, type='camera_unavailable', status='open').exists())
 
-    def test_browser_session_requires_employee_opt_in(self):
+    def test_browser_session_starts_without_employee_opt_in(self):
         employee = self.employee('webopt', 'WEB003')
-        MonitoringConsent.objects.create(employee=employee, consent_given=True)
         client = Client()
         client.force_login(employee.user)
         response = client.post('/api/monitoring/browser/session')
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(
-            response.json()['error'], 'browser_monitoring_not_enabled')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()['ok'])
+        preference = BrowserMonitoringPreference.objects.get(employee=employee)
+        self.assertTrue(preference.monitoring_enabled)
+        self.assertFalse(preference.camera_enabled)
 
     def test_browser_state_changes_require_csrf(self):
         employee = self.employee('webcsrf', 'WEB004')

@@ -129,10 +129,7 @@ def browser_config(request):
         'reason': reason,
         'monitoring_enabled': enabled,
         'camera_enabled': bool(enabled and preference.camera_enabled),
-        'requires_employee_consent': not bool(
-            preference.accepted_at
-            and preference.monitoring_enabled
-            and preference.withdrawn_at is None),
+        'requires_employee_consent': False,
         'policy_version': preference.policy_version,
         'accepted_at': svc.iso(preference.accepted_at),
         'heartbeat_seconds': int(getattr(
@@ -201,10 +198,9 @@ def browser_session(request):
     if employee is None:
         return _error('employee_profile_required', 403)
     preference = svc.browser_preference(employee)
-    if not preference.monitoring_enabled or preference.withdrawn_at is not None:
-        return _error('browser_monitoring_not_enabled', 403)
-    if not svc.browser_eligible(employee):
-        return _error('monitoring_not_available', 403)
+    reason = svc.browser_eligibility_reason(employee)
+    if reason is not None:
+        return _error(reason, 403)
     ttl = int(getattr(
         settings, 'MONITORING_BROWSER_TOKEN_TTL_SECONDS', 15 * 60))
     token = svc.issue_agent_token(
@@ -245,8 +241,6 @@ def agent_login(request):
         return _error('employee_not_active', 403)
     if employee.must_change_password:
         return _error('password_change_required', 403)
-    if not svc.has_consent(employee):
-        return _error('consent_not_recorded', 403)
     token = svc.issue_agent_token(user, employee)
     ttl = int(getattr(
         settings, 'MONITORING_AGENT_TOKEN_TTL_SECONDS', 12 * 60 * 60))
@@ -485,8 +479,6 @@ def api_employee_events(request, employee_id):
         return _error('employee_not_found', 404)
     if not svc.can_view_employee(request.user, employee):
         return _error('forbidden', 403)
-    if not svc.has_consent(employee):
-        return _error('consent_not_recorded', 403)
     events = StatusEvent.objects.filter(employee=employee).order_by(
         '-observed_at')[:100]
     return JsonResponse([svc.serialize_event(event) for event in events], safe=False)
@@ -541,8 +533,6 @@ def api_snapshot(request, employee_id):
         return _error('employee_not_found', 404)
     if not svc.can_view_employee(request.user, employee):
         return _error('forbidden', 403)
-    if not svc.has_consent(employee):
-        return _error('consent_not_recorded', 403)
     snapshot = AgentSnapshot.objects.filter(employee=employee).first()
     if snapshot is None:
         return _error('snapshot_not_found', 404)

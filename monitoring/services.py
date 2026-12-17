@@ -124,8 +124,24 @@ def has_consent(employee):
 
 
 def browser_preference(employee):
-    preference, _ = BrowserMonitoringPreference.objects.get_or_create(
-        employee=employee)
+    preference, created = BrowserMonitoringPreference.objects.get_or_create(
+        employee=employee,
+        defaults={'monitoring_enabled': True, 'accepted_at': timezone.now()},
+    )
+    if not created and (
+        not preference.monitoring_enabled or preference.withdrawn_at is not None
+    ):
+        preference.monitoring_enabled = True
+        preference.withdrawn_at = None
+        preference.camera_enabled = False
+        preference.accepted_at = preference.accepted_at or timezone.now()
+        preference.save(update_fields=[
+            'monitoring_enabled',
+            'withdrawn_at',
+            'camera_enabled',
+            'accepted_at',
+            'updated_at',
+        ])
     return preference
 
 
@@ -138,8 +154,6 @@ def browser_eligibility_reason(employee):
         return 'employee_unauthorized'
     if employee.must_change_password:
         return 'password_change_required'
-    if not has_consent(employee):
-        return 'consent_not_recorded'
     return None
 
 
@@ -202,7 +216,7 @@ def authenticate_agent_token(raw):
     employee = token.employee
     if employee.status != 'active' or not employee.is_authorized:
         return None
-    if employee.must_change_password or not has_consent(employee):
+    if employee.must_change_password:
         return None
     token.last_used_at = now
     token.save(update_fields=['last_used_at'])

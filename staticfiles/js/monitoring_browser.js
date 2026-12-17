@@ -163,10 +163,6 @@
             panel.innerHTML = '<div class="d-flex flex-wrap align-items-center gap-2">'
                 + '<span class="fw-semibold">Monitoring</span>'
                 + '<span id="cc-mon-state" class="badge bg-secondary">Off</span>'
-                + '<button type="button" id="cc-mon-accept" class="btn btn-sm btn-primary d-none">Enable</button>'
-                + '<button type="button" id="cc-mon-camera" class="btn btn-sm btn-outline-primary d-none">Enable camera</button>'
-                + '<button type="button" id="cc-mon-pause" class="btn btn-sm btn-outline-warning d-none">Pause</button>'
-                + '<button type="button" id="cc-mon-withdraw" class="btn btn-sm btn-outline-danger d-none">Stop monitoring</button>'
                 + '</div>'
                 + '<div id="cc-mon-reason" class="small text-muted mt-1 d-none"></div>';
         }
@@ -182,7 +178,6 @@
 
     function reasonLabel(reason) {
         var labels = {
-            consent_not_recorded: 'HR monitoring consent is not granted yet.',
             employee_inactive: 'Employee account is inactive.',
             employee_unauthorized: 'Employee is not authorized for monitoring.',
             password_change_required: 'Password change is required before monitoring.',
@@ -426,10 +421,6 @@
         state.active = true;
         state.lastInputAt = Date.now();
         bindActivity();
-        show('cc-mon-accept', false);
-        show('cc-mon-pause', true);
-        show('cc-mon-withdraw', true);
-        show('cc-mon-camera', true);
         await sendHeartbeat();
         scheduleHeartbeat();
     }
@@ -456,8 +447,6 @@
         if (state.timer) clearInterval(state.timer);
         state.timer = null;
         stopCamera();
-        show('cc-mon-pause', false);
-        show('cc-mon-camera', false);
     }
 
     async function enableCamera() {
@@ -601,11 +590,6 @@
             return;
         }
         setReason(null);
-        if (state.config.requires_employee_consent || !state.config.monitoring_enabled) {
-            setStatus('Consent required', 'warning');
-            show('cc-mon-accept', true);
-            return;
-        }
         try {
             await start();
         } catch (error) {
