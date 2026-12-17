@@ -3,99 +3,121 @@
 {% block page_title %}Employee Monitoring{% endblock %}
 
 {% block content %}
-<div class="row g-3 mb-3">
-    <div class="col-md-4">
-        <div class="card stat-card border-left-primary">
-            <div class="card-body py-3">
-                <div class="small text-muted text-uppercase fw-semibold">Monitored Employees</div>
-                <div class="fs-3 fw-bold" id="monCount">-</div>
-            </div>
-        </div>
-    </div>
-    <div class="col-md-4">
-        <div class="card stat-card border-left-danger">
-            <div class="card-body py-3">
-                <div class="small text-muted text-uppercase fw-semibold">Open Alerts</div>
-                <div class="fs-3 fw-bold" id="monAlerts">-</div>
-            </div>
-        </div>
-    </div>
-    <div class="col-md-4">
-        <div class="card stat-card border-left-info">
-            <div class="card-body py-3">
-                <div class="small text-muted text-uppercase fw-semibold">Last Update</div>
-                <div class="fs-6 fw-bold mt-2" id="monUpdated">-</div>
-            </div>
-        </div>
-    </div>
-</div>
+<ul class="nav nav-tabs mb-3" role="tablist">
+    <li class="nav-item" role="presentation">
+        <button class="nav-link active" id="liveMonitoringTab" data-bs-toggle="tab" data-bs-target="#liveMonitoringPane" type="button" role="tab" aria-controls="liveMonitoringPane" aria-selected="true">Live Monitoring</button>
+    </li>
+    {% if can_manage_monitoring_consent %}
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" id="consentTab" data-bs-toggle="tab" data-bs-target="#consentPane" type="button" role="tab" aria-controls="consentPane" aria-selected="false">Consent</button>
+    </li>
+    {% endif %}
+</ul>
 
-{% if can_manage_monitoring_consent %}
-<div class="card mb-3" id="cc-consent-card">
-    <div class="card-header">
-        <strong>Monitoring Consent</strong>
-        <div class="small text-muted">Grant consent before browser monitoring can start for an employee.</div>
-    </div>
-    <div class="card-body">
-        <div id="cc-consent-error" class="alert alert-danger d-none py-2"></div>
-        <div class="table-responsive">
-            <table class="table table-sm align-middle">
-                <thead>
-                    <tr>
-                        <th>Employee</th>
-                        <th>Department</th>
-                        <th>Consent</th>
-                        <th>Action</th>
-                    </tr>
-                </thead>
-                <tbody id="consentRows">
-                    <tr><td colspan="4" class="text-muted">Loading...</td></tr>
-                </tbody>
-            </table>
+<div class="tab-content">
+    <div class="tab-pane fade show active" id="liveMonitoringPane" role="tabpanel" aria-labelledby="liveMonitoringTab">
+        <div class="row g-3 mb-3">
+            <div class="col-md-4">
+                <div class="card stat-card border-left-primary">
+                    <div class="card-body py-3">
+                        <div class="small text-muted text-uppercase fw-semibold">Monitored Employees</div>
+                        <div class="fs-3 fw-bold" id="monCount">-</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card stat-card border-left-danger">
+                    <div class="card-body py-3">
+                        <div class="small text-muted text-uppercase fw-semibold">Open Alerts</div>
+                        <div class="fs-3 fw-bold" id="monAlerts">-</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card stat-card border-left-info">
+                    <div class="card-body py-3">
+                        <div class="small text-muted text-uppercase fw-semibold">Last Update</div>
+                        <div class="fs-6 fw-bold mt-2" id="monUpdated">-</div>
+                    </div>
+                </div>
+            </div>
         </div>
-    </div>
-</div>
-{% endif %}
 
-<div class="card">
-    <div class="card-header d-flex justify-content-between align-items-center gap-2">
-        <div>
-            <strong>Live Activity</strong>
-            <div class="small text-muted">Auto-refreshes every 30 seconds</div>
-        </div>
-        <div class="d-flex align-items-center gap-2">
-            <select id="alertFilter" class="form-select form-select-sm" style="max-width:140px;">
-                <option value="open" selected>Open</option>
-                <option value="acknowledged">Acknowledged</option>
-            </select>
-            <button type="button" class="btn btn-sm btn-outline-primary" id="refreshMonitoring">
-                <i class="fas fa-rotate"></i> Refresh
-            </button>
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center gap-2">
+                <div>
+                    <strong>Live Activity</strong>
+                    <div class="small text-muted">Auto-refreshes every 30 seconds while this tab is open</div>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <select id="alertFilter" class="form-select form-select-sm" style="max-width:140px;">
+                        <option value="open" selected>Open</option>
+                        <option value="acknowledged">Acknowledged</option>
+                    </select>
+                    <button type="button" class="btn btn-sm btn-outline-primary" id="refreshMonitoring">
+                        <i class="fas fa-rotate"></i> Refresh
+                    </button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div id="monError" class="alert alert-danger d-none py-2"></div>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle">
+                        <thead>
+                            <tr>
+                                <th>Employee</th>
+                                <th>Status</th>
+                                <th>Last Seen</th>
+                                <th>Camera</th>
+                                <th>Open Alerts</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="monitoringRows">
+                            <tr><td colspan="6" class="text-muted">Loading...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="small text-muted mt-2">
+                    Alert details are consent-gated and scoped by role. Networks see only operational issues.
+                </div>
+            </div>
         </div>
     </div>
-    <div class="card-body">
-        <div id="monError" class="alert alert-danger d-none py-2"></div>
-        <div class="table-responsive">
-            <table class="table table-sm align-middle">
-                <thead>
-                    <tr>
-                        <th>Employee</th>
-                        <th>Status</th>
-                        <th>Last Seen</th>
-                        <th>Camera</th>
-                        <th>Open Alerts</th>
-                        <th>Action</th>
-                    </tr>
-                </thead>
-                <tbody id="monitoringRows">
-                    <tr><td colspan="6" class="text-muted">Loading...</td></tr>
-                </tbody>
-            </table>
-        </div>
-        <div class="small text-muted mt-2">
-            Alert details are consent-gated and scoped by role. Networks see only operational issues.
+
+    {% if can_manage_monitoring_consent %}
+    <div class="tab-pane fade" id="consentPane" role="tabpanel" aria-labelledby="consentTab">
+        <div class="card" id="cc-consent-card">
+            <div class="card-header d-flex justify-content-between align-items-center gap-2">
+                <div>
+                    <strong>Monitoring Consent</strong>
+                    <div class="small text-muted">Grant consent before browser monitoring can start for an employee.</div>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="refreshConsent">
+                    <i class="fas fa-rotate"></i> Refresh
+                </button>
+            </div>
+            <div class="card-body">
+                <div id="cc-consent-error" class="alert alert-danger d-none py-2"></div>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle">
+                        <thead>
+                            <tr>
+                                <th>Employee</th>
+                                <th>Department</th>
+                                <th>Consent</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="consentRows">
+                            <tr><td colspan="4" class="text-muted">Open the Consent tab to load employees.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
     </div>
+    {% endif %}
 </div>
 {% endblock %}
 
@@ -109,6 +131,11 @@ const errorEl = document.getElementById('monError');
 const alertFilterEl = document.getElementById('alertFilter');
 const canRespond = {{ can_respond_monitoring|yesno:"true,false" }};
 const canManageConsent = {{ can_manage_monitoring_consent|yesno:"true,false" }};
+let activeTab = 'live';
+let dashboardLoaded = false;
+let consentLoaded = false;
+let loadingDashboard = false;
+let loadingConsent = false;
 
 function esc(value) {
     return String(value ?? '')
@@ -217,7 +244,9 @@ async function setConsent(employeeId, value, button) {
         if (!response.ok || data.ok === false) {
             throw new Error(data.error || data.message || 'Consent update failed');
         }
-        await loadMonitoring();
+        consentLoaded = false;
+        dashboardLoaded = false;
+        await loadConsent();
     } catch (error) {
         button.disabled = false;
         showConsentError(error.message || 'Could not update consent.');
@@ -254,14 +283,11 @@ function renderConsent(items) {
     });
 }
 
-let loadingMonitoring = false;
-
 async function loadMonitoring() {
-    if (loadingMonitoring) return;
-    loadingMonitoring = true;
+    if (loadingDashboard) return;
+    loadingDashboard = true;
     try {
         clearError();
-        clearConsentError();
         const status = alertFilterEl.value;
         updatedEl.textContent = 'Refreshing...';
         const dashboardRes = await fetch('/api/dashboard', {headers: {'X-Requested-With': 'XMLHttpRequest'}, cache: 'no-store'});
@@ -271,6 +297,7 @@ async function loadMonitoring() {
         }
         if (!dashboardRes.ok) throw new Error('Monitoring request failed');
         const dashboard = await dashboardRes.json();
+        dashboardLoaded = true;
         const alerts = (dashboard.alerts || []).filter(
             (alert) => alert.status === status
         );
@@ -279,7 +306,6 @@ async function loadMonitoring() {
             if (!alertByEmployee.has(alert.employee_id)) alertByEmployee.set(alert.employee_id, alert);
         }
         const items = dashboard.employees || [];
-        renderConsent(items);
         countEl.textContent = items.length;
         alertsEl.textContent = alerts.length;
         updatedEl.textContent = fmtTime(dashboard.server_time);
@@ -312,20 +338,79 @@ async function loadMonitoring() {
             button.addEventListener('click', () => ackAlert(button.dataset.ack, button));
         });
     } finally {
-        loadingMonitoring = false;
+        loadingDashboard = false;
     }
+}
+
+async function loadConsent() {
+    if (!canManageConsent || loadingConsent) return;
+    loadingConsent = true;
+    try {
+        clearConsentError();
+        const response = await fetch('/api/monitoring/consent', {
+            headers: {'X-Requested-With': 'XMLHttpRequest'},
+            cache: 'no-store'
+        });
+        if (response.status === 401) {
+            window.location.href = '{% url "login" %}';
+            return;
+        }
+        if (!response.ok) throw new Error('Consent request failed');
+        const data = await response.json();
+        renderConsent(data.employees || []);
+        consentLoaded = true;
+        updatedEl.textContent = fmtTime(data.server_time);
+    } catch (error) {
+        showConsentError('Could not load consent data.');
+    } finally {
+        loadingConsent = false;
+    }
+}
+
+async function refreshActive() {
+    return activeTab === 'consent' ? loadConsent() : loadMonitoring();
+}
+
+const liveMonitoringTab = document.getElementById('liveMonitoringTab');
+if (liveMonitoringTab) {
+    liveMonitoringTab.addEventListener('click', () => {
+        activeTab = 'live';
+        if (!dashboardLoaded) {
+            loadMonitoring().catch(() => showError('Could not load monitoring data.'));
+        }
+    });
+}
+const consentTab = document.getElementById('consentTab');
+if (consentTab) {
+    consentTab.addEventListener('click', () => {
+        activeTab = 'consent';
+        if (!consentLoaded) {
+            loadConsent().catch(() => showConsentError('Could not load consent data.'));
+        }
+    });
 }
 
 document.getElementById('refreshMonitoring').addEventListener('click', () => {
     loadMonitoring().catch(() => showError('Could not load monitoring data.'));
 });
+const refreshConsent = document.getElementById('refreshConsent');
+if (refreshConsent) {
+    refreshConsent.addEventListener('click', () => {
+        loadConsent().catch(() => showConsentError('Could not load consent data.'));
+    });
+}
 alertFilterEl.addEventListener('change', () => {
     loadMonitoring().catch(() => showError('Could not load monitoring data.'));
 });
 
-loadMonitoring().catch(() => showError('Could not load monitoring data.'));
+if (activeTab === 'consent') {
+    loadConsent().catch(() => showConsentError('Could not load consent data.'));
+} else {
+    loadMonitoring().catch(() => showError('Could not load monitoring data.'));
+}
 setInterval(() => {
-    loadMonitoring().catch(() => {});
+    if (document.hidden) return;
+    refreshActive().catch(() => {});
 }, 30000);
 </script>
 {% endblock %}

@@ -235,6 +235,8 @@ class RoleScopeTests(MonitoringTestBase):
     def test_monitoring_dashboard_url_names_do_not_collide(self):
         self.assertEqual(reverse('monitoring_dashboard'), '/monitoring/')
         self.assertEqual(reverse('api_monitoring_dashboard'), '/api/dashboard')
+        self.assertEqual(
+            reverse('monitoring_consent_list'), '/api/monitoring/consent')
 
     def test_monitoring_page_is_visible_only_to_hr_and_networks(self):
         for user in (self.hr_user, self.network_user):
@@ -262,12 +264,44 @@ class RoleScopeTests(MonitoringTestBase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertLess(len(captured), 30)
 
+    def test_consent_list_lazily_loads_only_consent_fields(self):
+        MonitoringConsent.objects.create(
+            employee=self.subordinate, consent_given=True)
+        client = Client()
+        client.force_login(self.hr_user)
+        with CaptureQueriesContext(connection) as captured:
+            response = client.get('/api/monitoring/consent')
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertTrue(data['ok'])
+        self.assertEqual(set(data), {'ok', 'employees', 'server_time'})
+        item = next(
+            item for item in data['employees']
+            if item['employee']['id'] == 'SUB001')
+        self.assertTrue(item['consent_given'])
+        self.assertEqual(set(item['employee']), {'id', 'name', 'department'})
+        for query in captured.captured_queries:
+            sql = query['sql'].lower()
+            self.assertNotIn('monitoring_agent', sql)
+            self.assertNotIn('monitoring_statusevent', sql)
+            self.assertNotIn('monitoring_alert', sql)
+            self.assertNotIn('monitoring_agentsnapshot', sql)
+
+        client = Client()
+        client.force_login(self.network_user)
+        response = client.get('/api/monitoring/consent')
+        self.assertEqual(response.status_code, 403)
+
     def test_hr_can_manage_consent_and_employee_config_reflects_it(self):
         client = Client()
         client.force_login(self.hr_user)
         response = client.get('/monitoring/')
+        self.assertContains(response, 'id="liveMonitoringTab"')
+        self.assertContains(response, 'id="consentTab"')
         self.assertContains(response, 'id="cc-consent-card"')
         self.assertContains(response, 'consentRows')
+        self.assertContains(response, "fetch('/api/monitoring/consent'")
+        self.assertContains(response, 'if (!consentLoaded)')
 
         response = client.get('/api/dashboard')
         self.assertEqual(response.status_code, 200, response.content)
@@ -310,6 +344,7 @@ class RoleScopeTests(MonitoringTestBase):
         response = client.get('/monitoring/')
         self.assertEqual(response.status_code, 200)
         self.assertIn('no-store', response['Cache-Control'])
+        self.assertNotContains(response, 'id="consentTab"')
         self.assertNotContains(response, 'id="cc-consent-card"')
 
     def test_snapshot_access_is_limited_to_hr_and_superuser(self):

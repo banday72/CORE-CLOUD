@@ -608,6 +608,28 @@ def employee_states_bulk(
     ]
 
 
+def consent_states_bulk(employees):
+    employees = list(employees)
+    consent_ids = set(
+        MonitoringConsent.objects.filter(
+            consent_given=True,
+            employee_id__in=[employee.pk for employee in employees],
+        ).values_list('employee_id', flat=True)
+    )
+    items = []
+    for employee in employees:
+        department = getattr(employee, 'department', None)
+        items.append({
+            'employee': {
+                'id': employee.employee_id,
+                'name': employee.full_name,
+                'department': department.name if department else '',
+            },
+            'consent_given': employee.pk in consent_ids,
+        })
+    return items
+
+
 def visible_alerts(user):
     queryset, _, scope = monitoring_scope(user)
     alerts = Alert.objects.select_related('employee', 'acknowledged_by').filter(

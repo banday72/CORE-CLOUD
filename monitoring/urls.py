@@ -31,6 +31,11 @@ urlpatterns = [
     path('api/auth/me', api.api_me, name='monitoring_auth_me'),
     path('api/dashboard', api.api_dashboard, name='api_monitoring_dashboard'),
     path('api/employees', api.api_employees, name='monitoring_employees'),
+    path(
+        'api/monitoring/consent',
+        api.api_consent_list,
+        name='monitoring_consent_list',
+    ),
     path('api/alerts', api.api_alerts, name='monitoring_alerts'),
     path(
         'api/alerts/<uuid:pk>/ack',

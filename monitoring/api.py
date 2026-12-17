@@ -420,6 +420,22 @@ def api_employees(request):
 @csrf_exempt
 @require_GET
 @json_login_required
+@permission_required(MANAGE_MONITORING_CONSENT)
+def api_consent_list(request):
+    queryset, _, _ = svc.monitoring_scope(request.user)
+    return JsonResponse({
+        'ok': True,
+        'employees': svc.consent_states_bulk(
+            queryset.select_related('department')
+        ),
+        'server_time': svc.iso(timezone.now()),
+    })
+
+
+@never_cache
+@csrf_exempt
+@require_GET
+@json_login_required
 @permission_required(
     VIEW_MONITORING, VIEW_MONITORING_TEAM, VIEW_MONITORING_OPERATIONS)
 def api_alerts(request):
